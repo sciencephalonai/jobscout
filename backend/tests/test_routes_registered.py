@@ -67,3 +67,29 @@ def test_route_ordering_by_state_before_path_param():
     paths = [getattr(r, "path", "") for r in app.routes]
     assert "/api/jobs/by-state" in paths and "/api/jobs/{job_id}" in paths
     assert paths.index("/api/jobs/by-state") < paths.index("/api/jobs/{job_id}")
+
+# --- Round 6 Sprint D: API-docs drift guard (scripts/check_api_docs.py) ---
+
+def _load_check_api_docs():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "check_api_docs.py"
+    spec = importlib.util.spec_from_file_location("check_api_docs", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_check_api_docs_passes_on_shipped_docs():
+    """docs/api.md + docs/api-notes.md only reference live /api paths."""
+    assert _load_check_api_docs().main() == 0
+
+
+def test_check_api_docs_flags_a_stale_path(tmp_path, monkeypatch):
+    """A reference to a non-existent /api path must fail the check."""
+    mod = _load_check_api_docs()
+    fake = tmp_path / "notes.md"
+    fake.write_text("See `/api/jobs` and `/api/totally/made/up` for details.\n")
+    monkeypatch.setattr(mod, "DOCS", [fake])
+    assert mod.main() == 1

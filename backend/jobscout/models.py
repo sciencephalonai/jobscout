@@ -9,6 +9,7 @@ invents its own dicts.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -219,6 +220,39 @@ class Company(BaseModel):
     direct_apply_only: bool = False          # unreachable ATS → link out, don't scrape
     region: str | None = None                # Workday datacenter (wd1/wd5/…) — null for slug ATS
     site: str | None = None                  # Workday career-site path — null for slug ATS
+
+    # NOTE: network-safety validation of slug/region/site (they feed an
+    # outbound Workday host/path) is NOT a model validator — this model is
+    # rebuilt from every DuckDB row on read (`_row_to_company`), and a legacy
+    # row with an unexpected char would then crash `list_companies()` / the
+    # whole refresh on hydration. Validation lives at the actual trust
+    # boundary instead: `validate_company_network_safety()` below, called from
+    # `POST /api/companies` (the user-facing add-company path).
+
+
+def validate_company_network_safety(c: Company) -> str | None:
+    """Return an error string if this company's slug/region/site would break
+    out of their intended position in an outbound request, else None.
+
+    Call at the user-input boundary only (POST /api/companies) — NOT on the
+    model or the DB-read path. For Workday, ``slug`` is the tenant and
+    ``region`` the datacenter, both concatenated straight into the request
+    HOST (``f"{slug}.{region}.myworkdayjobs.com"``); ``site`` goes into the
+    request PATH. Other ATS use ``slug`` only in a URL path (Greenhouse's
+    ``job-boards.greenhouse.io/{slug}``) where a dot is a legitimate slug
+    char (a live registered company's Greenhouse slug is literally
+    "super.com"), so a dot is allowed there — but ``/?#`` never are.
+    """
+    host_ok = r"[A-Za-z0-9-]+"
+    if c.region is not None and not re.fullmatch(host_ok, c.region):
+        return "region must be letters/digits/hyphens only (it builds an outbound request host)"
+    if c.site is not None and re.search(r"[/?#]", c.site):
+        return "site must not contain '/', '?', or '#' (it goes into a request path)"
+    if c.ats == "workday" and not re.fullmatch(host_ok, c.slug):
+        return "Workday slug (tenant) must be letters/digits/hyphens only (it builds an outbound request host)"
+    if re.search(r"[/?#]", c.slug):
+        return "slug must not contain '/', '?', or '#' (it goes into a request path)"
+    return None
 
 
 class RunLog(BaseModel):

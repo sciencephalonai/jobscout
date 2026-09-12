@@ -698,3 +698,127 @@ def test_himalayas_parses_filters_and_unescapes_real_shape():
     assert r["company"] == "Acme"
     assert r["remote"] == "remote"
     assert "&amp;" not in (r["description"] or "")  # html entities unescaped
+
+
+# ── Workday: multi-tenant PARALLEL path (Round 6 Sprint B) ────────────────────
+# The len(self.tenants) > 1 branch was shipped with zero test coverage — every
+# existing test above passes exactly one tenant and only exercises the
+# sequential _search_one_tenant path.
+
+@pytest.fixture(autouse=True)
+def _reset_tenant_client_tally():
+    """Every Workday-multi-tenant test starts with a clean close() tally —
+    structural, not per-test discipline."""
+    _FakeTenantClient._closed = 0
+    yield
+    _FakeTenantClient._closed = 0
+
+
+class _FakeTenantClient:
+    """post() serves one tenant's listing then empties; get() a detail blob.
+    Records close() so the leak-regression test can assert it fired."""
+
+    _closed = 0  # class-level tally, reset by the autouse fixture above
+
+    def __init__(self):
+        self.post_calls = 0
+
+    def close(self):
+        # Write on _FakeTenantClient specifically (not type(self)) so a
+        # subclass fake still bumps the one counter the tests assert on.
+        _FakeTenantClient._closed += 1
+
+    def post(self, url, json=None, *, api_source=False, headers=None):
+        self.post_calls += 1
+        if self.post_calls == 1:
+            # externalPath carries the tenant so the test can tell them apart.
+            tenant = url.split("/wday/cxs/")[1].split("/")[0]
+            return FakeResp({"total": 1, "jobPostings": [{
+                "title": "Data Engineer",
+                "externalPath": f"/job/City/{tenant}_R1",
+                "locationsText": "New York, NY",
+                "postedOn": "Posted 1 Day Ago",
+                "bulletFields": [f"{tenant}_R1"],
+            }]})
+        return FakeResp({"total": 0, "jobPostings": []})
+
+    def get(self, url, params=None, *, api_source=False):
+        return FakeResp({"jobPostingInfo": {"jobDescription": "<p>x</p>"}})
+
+
+def _two_tenants():
+    return [
+        {"tenant": "alpha", "region": "wd1", "site": "AlphaCareers", "type": "for_profit"},
+        {"tenant": "bravo", "region": "wd5", "site": "BravoCareers", "type": "for_profit"},
+    ]
+
+
+def test_workday_multi_tenant_actually_runs_concurrently(monkeypatch):
+    """Prove the parallel branch is PARALLEL: both tenants' first post() must
+    be in flight at the same time. A threading.Barrier(2) that both workers
+    have to reach only passes if they run concurrently — a sequential loop
+    times out on the barrier."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=3)
+
+    class _BarrierClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            if self.post_calls == 0:
+                barrier.wait()  # BrokenBarrierError if the other worker never arrives
+            return super().post(url, json=json, api_source=api_source, headers=headers)
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _BarrierClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert {j["source_job_id"] for j in jobs} == {"alpha_R1", "bravo_R1"}
+
+
+def test_workday_multi_tenant_closes_every_worker_client(monkeypatch):
+    """Leak regression: the per-tenant CompliantHttpClient is created inside the
+    worker and must be closed there — one close() per tenant."""
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _FakeTenantClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert _FakeTenantClient._closed == 2, "expected one client.close() per tenant"
+
+
+def test_workday_multi_tenant_one_failing_tenant_isolated(monkeypatch):
+    """One tenant failing must not sink the others AND its client is still
+    closed (the `finally` exists for exactly this path). `_search_one_tenant`
+    catches its own HTTP errors, so a raising `post()` on bravo just yields
+    nothing for bravo while alpha's jobs still come back."""
+    class _MixedClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            if "/bravo/" in url:
+                raise RuntimeError("bravo tenant is down")
+            return super().post(url, json=json, api_source=api_source, headers=headers)
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _MixedClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert {j["source_job_id"] for j in jobs} == {"alpha_R1"}, \
+        "alpha's jobs survive; bravo (raising) contributes none"
+    assert _FakeTenantClient._closed == 2, "both clients closed, including the failing tenant's"
+
+
+def test_workday_multi_tenant_respects_results_wanted_across_tenants(monkeypatch):
+    """results_wanted caps the total yielded even though each tenant fetches
+    its own list and the caller drains across interleaved futures."""
+    class _ManyJobsClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            self.post_calls += 1
+            if self.post_calls == 1:
+                tenant = url.split("/wday/cxs/")[1].split("/")[0]
+                return FakeResp({"total": 5, "jobPostings": [
+                    {"title": "Data Engineer", "externalPath": f"/job/C/{tenant}_R{n}",
+                     "locationsText": "New York, NY", "postedOn": "Posted 1 Day Ago",
+                     "bulletFields": [f"{tenant}_R{n}"]}
+                    for n in range(5)
+                ]})
+            return FakeResp({"total": 0, "jobPostings": []})
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _ManyJobsClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 3, None, http=object()))
+    assert len(jobs) == 3, "results_wanted=3 must cap the cross-tenant total"

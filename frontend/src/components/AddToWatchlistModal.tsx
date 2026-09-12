@@ -1,5 +1,5 @@
 // Dialog to add a company (ATS + slug) to the watchlist, with live board probing.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Company } from '../types'
 
@@ -45,6 +45,27 @@ export default function AddToWatchlistModal({ onClose }: Props) {
   const [validation, setValidation]   = useState<ValidationState>({ status: 'idle' })
   const [addStatus, setAddStatus]     = useState<'idle' | 'adding' | 'done' | 'error'>('idle')
   const [addError, setAddError]       = useState('')
+  const [alreadyExisted, setAlreadyExisted] = useState(false)
+  const [pastedUrl, setPastedUrl]     = useState('')
+  const [detectStatus, setDetectStatus] = useState<'idle' | 'detecting' | 'error'>('idle')
+  const [detectError, setDetectError] = useState('')
+
+  // A11y: capture the opener, move focus INTO the dialog on mount, restore on
+  // unmount. Full focus-trap is APG-nice-to-have, not an AA requirement; the
+  // Escape handler + X + Cancel satisfy keyboard close (2.1.1).
+  const openerRef = useRef<HTMLElement | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    openerRef.current = document.activeElement as HTMLElement | null
+    dialogRef.current?.focus()
+    return () => openerRef.current?.focus?.()
+  }, [])
+  // On success, move focus to the (now primary) close button so the
+  // role="status" banner is reachable and the modal isn't a focus dead-end.
+  useEffect(() => {
+    if (addStatus === 'done') closeBtnRef.current?.focus()
+  }, [addStatus])
 
   const hintText = ATS_OPTIONS.find((o) => o.value === ats)?.hint ?? ''
   const canValidate = !!slug.trim()
@@ -73,10 +94,45 @@ export default function AddToWatchlistModal({ onClose }: Props) {
     }
   }
 
+  const handleDetect = async () => {
+    if (!pastedUrl.trim()) return
+    setDetectStatus('detecting')
+    setDetectError('')
+    try {
+      const res = await fetch('/api/companies/parse-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: pastedUrl.trim() }),
+      })
+      const data = await res.json()
+      if (!data.parsed) {
+        setDetectStatus('error')
+        setDetectError(data.error || 'Could not auto-detect — fill in manually below.')
+        return
+      }
+      setAts(data.ats)
+      setSlug(data.slug)
+      if (data.ats === 'workday') {
+        setRegion(data.region || 'wd1')
+        setSite(data.site || 'External')
+      }
+      setDetectStatus('idle')
+      if (data.valid) {
+        setValidation({ status: 'valid', jobCount: data.job_count, sampleTitle: data.sample_title })
+      } else {
+        setValidation({ status: 'invalid', error: data.error || 'Could not find jobs at this ATS slug.' })
+      }
+    } catch (e) {
+      setDetectStatus('error')
+      setDetectError(e instanceof Error ? e.message : 'Network error')
+    }
+  }
+
   const handleAdd = async () => {
     if (!name.trim() || !slug.trim() || !isValidated) return
     setAddStatus('adding')
     setAddError('')
+    setAlreadyExisted(false)
     try {
       const body: Partial<Company> = {
         slug: slug.trim(),
@@ -93,9 +149,13 @@ export default function AddToWatchlistModal({ onClose }: Props) {
         body: JSON.stringify(body),
       })
       if (!res.ok) throw new Error(await res.text().catch(() => res.statusText))
+      const data = await res.json()
+      setAlreadyExisted(!!data.already_existed)
       setAddStatus('done')
       qc.invalidateQueries({ queryKey: ['companies'] })
-      setTimeout(onClose, 1400)
+      // No auto-close: a timed dismiss (WCAG 2.2.1) can vanish before a
+      // screen-reader user perceives the result. The success banner is a
+      // role="status" and the Close button is focused — the user dismisses.
     } catch (e) {
       setAddStatus('error')
       setAddError(e instanceof Error ? e.message : String(e))
@@ -104,18 +164,49 @@ export default function AddToWatchlistModal({ onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-watchlist-title"
+        tabIndex={-1}
+        onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
+        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl outline-none"
+        onClick={(e) => e.stopPropagation()}>
 
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-semibold text-slate-900">Add company to watchlist</h2>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
+          <h2 id="add-watchlist-title" className="text-base font-semibold text-slate-900">Add company to watchlist</h2>
+          <button type="button" onClick={onClose} aria-label="Close dialog"
+            className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
         </div>
 
         <p className="mb-4 text-xs text-slate-500 leading-relaxed">
           Enter the company's ATS info, then <strong>Validate</strong> to confirm it works, then <strong>Add</strong>.
           After adding, click <strong>Refresh watchlist</strong> to fetch their open jobs.
         </p>
+
+        {/* Paste a job or careers-page link — auto-detect */}
+        <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <label className="block text-xs font-medium text-slate-600 mb-1">
+            Paste a job posting or careers page link
+          </label>
+          <div className="flex gap-2">
+            <input type="text" value={pastedUrl}
+              onChange={(e) => { setPastedUrl(e.target.value); setDetectStatus('idle') }}
+              placeholder="https://company.wd5.myworkdayjobs.com/2/job/..."
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button type="button" onClick={handleDetect}
+              disabled={!pastedUrl.trim() || detectStatus === 'detecting'}
+              className="rounded-lg bg-slate-700 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              {detectStatus === 'detecting' ? 'Detecting…' : 'Auto-detect'}
+            </button>
+          </div>
+          {detectStatus === 'error' && (
+            <div role="alert" className="mt-2 text-xs text-red-600">{detectError}</div>
+          )}
+          <p className="mt-1.5 text-[11px] text-slate-400">
+            Or fill in the fields below manually.
+          </p>
+        </div>
 
         <div className="space-y-3">
 
@@ -202,20 +293,25 @@ export default function AddToWatchlistModal({ onClose }: Props) {
           </div>
         )}
         {addStatus === 'error' && (
-          <div className="mt-3 text-xs text-red-600 bg-red-50 rounded px-3 py-2">{addError}</div>
+          <div role="alert" className="mt-3 text-xs text-red-600 bg-red-50 rounded px-3 py-2">{addError}</div>
         )}
-        {addStatus === 'done' && (
-          <div className="mt-3 text-xs text-emerald-700 bg-emerald-50 rounded px-3 py-2">
+        {addStatus === 'done' && alreadyExisted && (
+          <div role="status" className="mt-3 text-xs text-amber-700 bg-amber-50 rounded px-3 py-2">
+            Already in your watchlist — its info was updated with what you entered here.
+          </div>
+        )}
+        {addStatus === 'done' && !alreadyExisted && (
+          <div role="status" className="mt-3 text-xs text-emerald-700 bg-emerald-50 rounded px-3 py-2">
             ✓ Added to watchlist — click <strong>Refresh watchlist</strong> to fetch their jobs.
           </div>
         )}
 
         {/* Action buttons */}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose}
+          <button ref={closeBtnRef} type="button" onClick={onClose}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
-            Cancel
+            {addStatus === 'done' ? 'Close' : 'Cancel'}
           </button>
 
           {/* Step 1: Validate */}

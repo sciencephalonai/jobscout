@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, paginate_by_query
 
 log = logging.getLogger(__name__)
 
@@ -151,8 +151,27 @@ class RemotiveAdapter:
         if results_wanted <= 0:
             return
 
-        search_term = " ".join(k.strip() for k in keywords if k.strip())
+        clean_keywords = [k.strip() for k in keywords if k.strip()]
+        search_terms: list[str | None] = list(clean_keywords) if clean_keywords else [None]
 
+        # One real query per role-type keyword instead of joining every keyword
+        # into a single ``search`` phrase (see AdzunaAdapter for the full
+        # rationale). Sequential, not threaded: CompliantHttpClient's per-domain
+        # rate limiter is not thread-safe. Merge + dedup via the shared helper.
+        yield from paginate_by_query(
+            search_terms,
+            lambda term, remaining: self._search_one_term(term, remaining, since, http),
+            results_wanted,
+        )
+
+    def _search_one_term(
+        self,
+        search_term: str | None,
+        results_wanted: int,
+        since: datetime | None,
+        http: CompliantHttpClient,
+    ) -> Iterator[tuple[dict, object]]:
+        """Run one Remotive query for a single search term."""
         params: dict = {"limit": min(results_wanted, _MAX_LIMIT)}
         if search_term:
             params["search"] = search_term
@@ -181,11 +200,12 @@ class RemotiveAdapter:
             log.debug("Remotive returned no jobs for search=%r", search_term)
             return
 
-        total_yielded = 0
+        # Yield every job in this one already-fetched response — paginate_by_query
+        # owns the post-dedup total stop. Capping raw yields here made
+        # overlapping terms under-deliver. `results_wanted` still bounds the
+        # request via `limit` above.
+        yielded = 0
         for job in jobs:
-            if total_yielded >= results_wanted:
-                break
-
             if since is not None:
                 published = _parse_publication_date(job.get("publication_date"))
                 if published is not None:
@@ -197,13 +217,13 @@ class RemotiveAdapter:
 
             normalised = _normalise(job)
             if normalised is not None:
-                yield normalised
-                total_yielded += 1
+                yield normalised, job.get("id")
+                yielded += 1
 
         log.debug(
             "Remotive search=%r: yielded %d jobs (of %d returned)",
             search_term,
-            total_yielded,
+            yielded,
             len(jobs),
         )
 

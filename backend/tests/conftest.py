@@ -114,3 +114,49 @@ def _reset_llm_breaker():
     enrich._primary_rate_limited_until = 0.0
     yield
     enrich._primary_rate_limited_until = 0.0
+
+
+@pytest.fixture(autouse=True)
+def _block_real_network(monkeypatch):
+    """No test may reach the real network.
+
+    A test that does is a bug: flaky, slow, and — observed 2026-09-10 — one
+    such test leaked a ThreadPoolExecutor worker stuck in CompliantHttpClient's
+    429/503 retry-backoff loop against a live Workday tenant, which kept the
+    interpreter alive (non-daemon thread) long after pytest printed
+    "612 passed", hanging the whole ``scripts/check.sh`` run.
+
+    Adapters / ingestion must be handed a fake http client or have their
+    adapter layer monkeypatched. Starlette's TestClient uses httpx's
+    ASGITransport (a different class), so endpoint tests are unaffected.
+    """
+    import httpx
+
+    def _blocked(self, request, *_a, **_k):  # noqa: ANN001, ANN202
+        raise RuntimeError(
+            f"real network blocked in tests: {request.method} {request.url} — "
+            "hand the code a fake http client or monkeypatch the adapter"
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _blocked)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_first_run_seed(monkeypatch):
+    """Never let the app lifespan's first-run seed fire during tests.
+
+    Root cause of the `check.sh` hang (2026-09-10): the `client` fixture's
+    in-memory DuckDB + FakeWeaviateStore is always "empty", so with a
+    GOOGLE_API_KEY in the env `_should_seed_first_run()` returned True and every
+    such test spawned `_seed_worker` → real `_run_ingestion` → a
+    ThreadPoolExecutor of live ATS adapters parked in the rate-limiter's
+    `time.sleep`. That pool's workers are non-daemon, so the interpreter
+    blocked on them at exit — hanging long after pytest printed "passed".
+
+    `test_seed_retention.py` re-enables the flag locally for its own unit tests
+    of the gate logic (which use fake stores, no network).
+    """
+    from jobscout.config import settings
+
+    monkeypatch.setattr(settings, "seed_on_first_run", False)

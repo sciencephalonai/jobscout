@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import jobscout.resume as resume
 import jobscout.services.ingestion_service as ingestion_service
+from jobscout.config import settings
 
 
 class _FakeAdapter:
@@ -34,7 +35,7 @@ def _patch_ingestion(monkeypatch):  # noqa: ANN001
         "security_clearance": "none", "citizenship_required": False,
         "employer_type": "for_profit", "company_size_bucket": "51-200",
     })
-    monkeypatch.setattr(ingestion_service, "embed_job", lambda *a, **k: [0.0] * 8)
+    monkeypatch.setattr(ingestion_service, "embed_jobs_batch", lambda jobs: [[0.0] * 8 for _ in jobs])
 
 
 def test_search_run_ingestion_offline(client, monkeypatch):
@@ -180,7 +181,10 @@ def test_pipeline_stages_and_note(client):
 
 
 def test_operations_endpoints(client):
-    assert client.get("/api/scheduler").json()["enabled"] is False
+    # /api/scheduler reflects settings.scheduler_enabled (SCHEDULER_ENABLED in
+    # .env) — a runtime-configurable value, not a fixed default. Asserting a
+    # literal here breaks the moment a user legitimately toggles it.
+    assert client.get("/api/scheduler").json()["enabled"] is settings.scheduler_enabled
     assert client.get("/api/sources/overrides").status_code == 200
     assert client.post("/api/sources/overrides", json={"jobspy": True}).json().get("jobspy") is True
     client.post("/api/sources/overrides", json={"jobspy": False})  # reset

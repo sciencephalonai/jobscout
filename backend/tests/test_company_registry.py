@@ -61,3 +61,43 @@ def test_smartrecruiters_company_roundtrip(store):
     ))
     company = store.get_company("smartrecruiters", "NBCUniversal3")
     assert company is not None and company.name == "NBCUniversal"
+
+
+# --- Round 6: network-safety validation lives at the POST boundary, not the model ---
+
+def test_validate_company_network_safety_cases():
+    from jobscout.models import validate_company_network_safety as v
+
+    # A real registered Greenhouse slug has a dot — must still pass (slug is a
+    # URL path segment for non-Workday, never a host).
+    assert v(Company(slug="super.com", ats="greenhouse", name="Super.com")) is None
+    assert v(Company(slug="citi", ats="workday", name="Citi",
+                     region="wd1", site="CitiCareers")) is None
+
+    # Workday slug/region build an outbound HOST — a dot escapes it.
+    assert v(Company(slug="e.vil", ats="workday", name="E", region="wd1")) is not None
+    assert v(Company(slug="citi", ats="workday", name="C", region="wd1.evil")) is not None
+    # site + any slug feed a request PATH — no /?#.
+    assert v(Company(slug="citi", ats="workday", name="C", region="wd1", site="a/../b")) is not None
+    assert v(Company(slug="a/b", ats="greenhouse", name="X")) is not None
+
+
+def test_company_model_hydration_never_raises_on_odd_values():
+    """The validators must NOT be on the model — every DuckDB row is rebuilt
+    through Company(...), and a legacy row with an unexpected char would then
+    crash list_companies() / the whole refresh on read."""
+    c = Company(slug="weird/slug", ats="greenhouse", name="X", region="odd.value", site="a/b?c")
+    assert c.slug == "weird/slug" and c.region == "odd.value"  # constructed fine
+
+
+def test_post_companies_rejects_host_breaking_workday_region(store):
+    from fastapi.testclient import TestClient
+
+    import jobscout.api.main as main
+    main.app.state.relational_store = store
+    client = TestClient(main.app)
+    r = client.post("/api/companies", json={
+        "slug": "citi", "ats": "workday", "name": "Citi", "region": "wd1.attacker",
+    })
+    assert r.status_code == 422
+    assert "host" in r.json()["detail"].lower()
