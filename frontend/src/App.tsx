@@ -3,7 +3,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Routes, Route, Navigate, Link } from 'react-router-dom'
 import { BookmarkSimple, ClipboardText, MagicWand, Sparkle, UserCircle } from '@phosphor-icons/react'
 import type { JobFilters } from './types'
-import { useJobs, useSourcesStatus, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
+import { useJobs, useSourcesStatus, useCompanies, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
 import { ProfileProvider, useActiveProfile } from './ProfileContext'
 import FilterBar from './components/FilterBar'
 import SearchBar from './components/SearchBar'
@@ -17,6 +17,10 @@ import SavedSearchesPanel from './components/SavedSearchesPanel'
 import AppShell from './components/AppShell'
 
 const APPLY_KEY = 'jobscout.applyFilters'
+// "View jobs" from the Companies tab hands a single company name off through
+// this key (same pattern as APPLY_KEY for saved searches) so either Jobs
+// route can pick it up on mount without needing URL search-param plumbing.
+export const COMPANY_FILTER_KEY = 'jobscout.applyCompanyFilter'
 
 /**
  * "New since your last visit" for the For You feed. Local-only by design — this
@@ -75,6 +79,17 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     }
   }, [])
 
+  // "View jobs" from the Companies tab: apply a single-company filter on top
+  // of whichever view (For You or Discover) the user landed on, so it's a
+  // plain filter, not a separate mode — every other filter still composes.
+  useEffect(() => {
+    const company = localStorage.getItem(COMPANY_FILTER_KEY)
+    if (company) {
+      localStorage.removeItem(COMPANY_FILTER_KEY)
+      setFilters((f) => ({ ...f, company: [company], page: 1 }))
+    }
+  }, [])
+
   const onSaveSearch = () => {
     const label = window.prompt('Name this saved search (you\'ll get a "new matches" badge):')
     if (label && label.trim()) {
@@ -110,6 +125,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     refetchInterval: forYou && !missingProfile ? 60_000 : false,
   })
   const { data: sources } = useSourcesStatus()
+  const { data: registryCompanies } = useCompanies({})
 
   // A disabled query can still have cached data for its key. Mask it explicitly
   // so a previous profile or generic result can never appear in the required state.
@@ -182,6 +198,10 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   }, [forYou])
 
   const sourceOptions = (sources ?? []).map((s) => s.source)
+  // Watched-company registry is the stable catalog for the Company filter —
+  // it's already fetched for the Companies tab, so this reuses that instead
+  // of adding a new high-cardinality aggregate query on every job search.
+  const companyOptions = Array.from(new Set((registryCompanies ?? []).map((c) => c.name))).sort()
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col overflow-hidden px-2.5 pb-2.5 pt-2.5 sm:px-3 xl:h-dvh xl:px-3.5 xl:pt-3">
@@ -242,6 +262,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
             filters={filters}
             facets={data?.facets}
             sourceOptions={sourceOptions}
+            companyOptions={companyOptions}
             hasActiveProfile={!!activeProfileId}
             recommendationLocked={forYou}
             onFilterChange={handleFilterChange}

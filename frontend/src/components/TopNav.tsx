@@ -46,6 +46,19 @@ const PRIMARY_HELP = {
 }
 const WATCHLIST_HELP = 'Re-checks only the companies you watch — fast and cheap.'
 
+// Mirrors backend source_intelligence.ACADEMIC_TIER1_TITLES. Real title variants
+// for research-lab/university work that a generic "data scientist" keyword search
+// never surfaces — universities post under these titles, not industry ones. Added
+// to the search only for cap-exempt-preferring profiles (the population actually
+// looking for this track), same gating as the backend's silent auto-refill.
+const ACADEMIC_TIER1_TITLES = [
+  'research data analyst', 'research programmer', 'research software developer',
+  'research software engineer', 'research computing facilitator',
+  'research computing consultant', 'scientific software developer',
+  'analytics engineer research', 'ai research assistant', 'ml research assistant',
+  'statistical programmer', 'research data scientist',
+]
+
 type NavIconName = 'foryou' | 'discover' | 'tracker' | 'saved' | 'companies' | 'profile' | 'admin'
 
 const NAV_ITEMS: { to: string; label: string; icon: NavIconName }[] = [
@@ -187,7 +200,9 @@ function Sidebar() {
   }
 
   const getLatest = () => {
-    const keywords = active?.target_titles?.length ? active.target_titles : ['software engineer', 'data engineer', 'data scientist']
+    const keywords = active?.target_titles?.length
+      ? [...active.target_titles, ...(active.prefer_cap_exempt ? ACADEMIC_TIER1_TITLES : [])]
+      : ['software engineer', 'data engineer', 'data scientist']
     ingest.mutate({ keywords, results_wanted: 250, profile_id: activeProfileId ?? undefined }, { onSuccess: refreshJobQueries })
   }
 
@@ -257,7 +272,9 @@ function MobileDrawer({ onClose }: { onClose: () => void }) {
   const busy = ingest.isPending || refreshCompanies.isPending
 
   const getLatest = () => {
-    const keywords = active?.target_titles?.length ? active.target_titles : ['software engineer', 'data engineer', 'data scientist']
+    const keywords = active?.target_titles?.length
+      ? [...active.target_titles, ...(active.prefer_cap_exempt ? ACADEMIC_TIER1_TITLES : [])]
+      : ['software engineer', 'data engineer', 'data scientist']
     ingest.mutate({ keywords, results_wanted: 250, profile_id: activeProfileId ?? undefined })
   }
 

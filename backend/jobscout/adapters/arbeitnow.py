@@ -32,7 +32,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, keyword_title_match
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ class ArbeitnowAdapter:
         if results_wanted <= 0:
             return
 
-        search_term = " ".join(k.strip() for k in keywords if k.strip()).lower()
+        search_term = ", ".join(k.strip() for k in keywords if k.strip())  # logging only
 
         since_aware: datetime | None = None
         if since is not None:
@@ -143,7 +143,7 @@ class ArbeitnowAdapter:
                 if total_yielded >= results_wanted:
                     break
 
-                normalised = _normalise(job, search_term, since_aware)
+                normalised = _normalise(job, keywords, since_aware)
                 if normalised is not None:
                     yield normalised
                     total_yielded += 1
@@ -159,7 +159,7 @@ class ArbeitnowAdapter:
 
 
 def _normalise(
-    job: dict, search_term: str, since_aware: datetime | None
+    job: dict, keywords: list[str], since_aware: datetime | None
 ) -> dict | None:
     """Convert a raw Arbeitnow job dict to the JobScout canonical shape.
 
@@ -175,8 +175,9 @@ def _normalise(
             log.debug("Arbeitnow job missing title/url, skipping: %s", job.get("slug"))
             return None
 
-        # Client-side keyword filter against the title.
-        if search_term and search_term not in title.lower():
+        # Client-side keyword filter against the title (ANY keyword, not the
+        # old joined-phrase AND-style substring match).
+        if not keyword_title_match(title, keywords):
             return None
 
         # since filter — created_at is unix epoch seconds.

@@ -298,6 +298,7 @@ export interface JobFilters {
   visa?: string[]
   date_range?: string
   source?: string[]
+  company?: string[]               // filter to one or more specific employer names
   company_size?: string[]
   category?: string[]
   employment_type?: string[]       // full_time|contract|part_time|internship|temporary

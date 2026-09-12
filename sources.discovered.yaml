@@ -1,5 +1,7 @@
 # AUTO-GENERATED (workday tenants by scripts/probe_workday.py; other ATS by
-# discover_companies.py). Merged into sources.yaml at load. Safe to regenerate.
+# discover_companies.py, the Companies tab's "Save to seed" button, and
+# scripts/export_registry_to_discovered.py). Merged into sources.yaml at load.
+# Safe to regenerate.
 sources:
   greenhouse:
     companies:
@@ -8,6 +10,150 @@ sources:
     - token: chanzuckerberginitiative
       type: for_profit
     - token: givewell
+      type: for_profit
+    - token: drweng
+      type: for_profit
+    - token: obsidiansecurity
+      type: for_profit
+    - token: veniceai
+      type: for_profit
+    - token: glossgenius
+      type: for_profit
+    - token: centriaautism
+      type: for_profit
+    - token: grafanalabs
+      type: for_profit
+    - token: cresta
+      type: for_profit
+    - token: cloverhealth
+      type: for_profit
+    - token: twitch
+      type: for_profit
+    - token: salesloft
+      type: for_profit
+    - token: zuora
+      type: for_profit
+    - token: liftoff
+      type: for_profit
+    - token: qventus
+      type: for_profit
+    - token: layerhealth
+      type: for_profit
+    - token: oddball
+      type: for_profit
+    - token: disney
+      type: for_profit
+    - token: betterhelp
+      type: for_profit
+    - token: testlio
+      type: for_profit
+    - token: nebius
+      type: for_profit
+    - token: apolloio
+      type: for_profit
+    - token: perfectserve
+      type: for_profit
+    - token: bigid
+      type: for_profit
+    - token: ccof
+      type: for_profit
+    - token: seatgeek
+      type: for_profit
+    - token: gremlin
+      type: for_profit
+    - token: spacex
+      type: for_profit
+    - token: accenturefederalservices
+      type: for_profit
+    - token: waymo
+      type: for_profit
+    - token: judihealth
+      type: for_profit
+    - token: fanduel
+      type: for_profit
+    - token: yipitdata
+      type: for_profit
+    - token: moloco
+      type: for_profit
+    - token: americaninstitutesforresearch
+      type: for_profit
+    - token: butcherbox
+      type: for_profit
+    - token: aircallioinc
+      type: for_profit
+    - token: cordance
+      type: for_profit
+    - token: canonical
+      type: for_profit
+    - token: zscaler
+      type: for_profit
+  lever:
+    companies:
+    - token: finn
+      type: for_profit
+    - token: vtg
+      type: for_profit
+    - token: Flex
+      type: for_profit
+    - token: workwave
+      type: for_profit
+    - token: pointclickcare
+      type: for_profit
+  ashby:
+    companies:
+    - token: ema
+      type: for_profit
+    - token: adaption
+      type: for_profit
+    - token: PrimeIntellect
+      type: for_profit
+    - token: compscience
+      type: for_profit
+    - token: Sciemo
+      type: for_profit
+    - token: rillet
+      type: for_profit
+    - token: augustus
+      type: for_profit
+    - token: simile
+      type: for_profit
+    - token: super.com
+      type: for_profit
+    - token: lumin-digital
+      type: for_profit
+    - token: odysseyml
+      type: for_profit
+    - token: proxima-fusion
+      type: for_profit
+    - token: clickhouse
+      type: for_profit
+    - token: deepgram
+      type: for_profit
+    - token: claylabs
+      type: for_profit
+    - token: roboflow
+      type: for_profit
+    - token: quora
+      type: for_profit
+    - token: clickup
+      type: for_profit
+    - token: haydenai
+      type: for_profit
+    - token: socure
+      type: for_profit
+    - token: bespokelabs
+      type: for_profit
+    - token: dune
+      type: for_profit
+    - token: thumbtack
+      type: for_profit
+    - token: revenuecat
+      type: for_profit
+    - token: bayesianhealth
+      type: for_profit
+  rippling:
+    companies:
+    - token: walden-robotics
       type: for_profit
   workday:
     tenants:
@@ -25,7 +171,7 @@ sources:
       region: wd1
       site: UW_Madison
       type: university
-      name: "University of Wisconsin\u2013Madison"
+      name: University of Wisconsin–Madison
     - tenant: northeastern
       region: wd1
       site: careers
@@ -121,3 +267,18 @@ sources:
       site: Search
       type: for_profit
       name: KLA
+    - tenant: citi
+      region: wd5
+      site: '2'
+      type: for_profit
+      name: Citi
+    - tenant: lucyrx
+      region: wd503
+      site: LucyRX
+      type: for_profit
+      name: LucyRx
+    - tenant: coxhealth
+      region: wd5
+      site: CoxHealth_External
+      type: for_profit
+      name: CoxHealth

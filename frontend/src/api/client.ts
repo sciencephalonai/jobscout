@@ -21,7 +21,7 @@ export function buildQueryString(filters: JobFilters): string {
   // (e.g. ?source=adzuna&source=greenhouse). The backend OR's values within
   // each filter. Empty/undefined arrays are skipped entirely.
   const multiFields: (keyof JobFilters)[] = [
-    'remote', 'visa', 'source', 'company_size', 'exp', 'cap_exempt',
+    'remote', 'visa', 'source', 'company', 'company_size', 'exp', 'cap_exempt',
     'employer_type', 'security_clearance', 'category', 'employment_type',
   ]
   for (const field of multiFields) {
@@ -205,17 +205,40 @@ export function useDiscoverCompanies() {
 }
 
 /**
- * Trigger an incremental refresh of the enabled watchlist.
+ * Trigger an incremental refresh of the enabled watchlist. Pass `companies`
+ * (slugs or display names) to refresh only those instead of everything.
  */
 export function useRefreshCompanies() {
   const queryClient = useQueryClient()
-  return useMutation<{ status: string; companies: number; budget: number }, Error, { keywords?: string[]; budget?: number }>({
+  return useMutation<{ status: string; companies: number; budget: number }, Error, { keywords?: string[]; budget?: number; companies?: string[] }>({
     mutationFn: (body) =>
       apiFetch('/api/companies/refresh', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       queryClient.invalidateQueries({ queryKey: ['companies'] })
     },
+  })
+}
+
+/**
+ * "Seed -> backend": re-project sources.yaml + sources.discovered.yaml into
+ * the DuckDB registry right now, without a restart.
+ */
+export function useSyncCompaniesFromSeed() {
+  const queryClient = useQueryClient()
+  return useMutation<{ synced: number }, Error, void>({
+    mutationFn: () => apiFetch('/api/companies/sync-from-seed', { method: 'POST', body: '{}' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companies'] }),
+  })
+}
+
+/**
+ * "Backend -> seed": write every registry company not yet in source control
+ * into sources.discovered.yaml, so discover/manual-add survives a wipe.
+ */
+export function useExportCompaniesToSeed() {
+  return useMutation<{ count: number; added: string[] }, Error, void>({
+    mutationFn: () => apiFetch('/api/companies/export-to-seed', { method: 'POST', body: '{}' }),
   })
 }
 

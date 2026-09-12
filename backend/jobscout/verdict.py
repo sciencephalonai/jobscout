@@ -700,6 +700,18 @@ def score(job: Job, profile: UserProfile, semantic: float | None = None) -> Verd
         if job.cap_exempt in ("yes", "likely") or job.known_h1b_sponsor:
             reasons.append("Employer has a positive sponsorship signal")
             red_flags.append("Confirm sponsorship policy during application")
+        elif not job.description:
+            # Distinct from "employer's JD is silent on sponsorship" — here
+            # there's no JD text at all (e.g. a curated feed whose apply URL
+            # points at an ATS with no public description API), so the hard
+            # walls above (explicit_no_sponsorship, citizenship, clearance)
+            # never had anything to scan. Say that plainly instead of
+            # implying the employer was asked and said nothing.
+            red_flags.append(
+                "Sponsorship not stated (no job description available to verify) "
+                "- read the actual posting before applying"
+            )
+            force_flag = True
         else:
             red_flags.append("Sponsorship not stated - verify before applying")
             force_flag = True

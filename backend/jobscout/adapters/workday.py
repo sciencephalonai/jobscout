@@ -28,6 +28,7 @@ import html
 import logging
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -47,6 +48,10 @@ _LOCALE_RE = re.compile(r"^[a-z]{2}[-_][A-Za-z]{2}$")  # e.g. en-US / en_US
 _MULTI_LOCATION_PLACEHOLDER_RE = re.compile(
     r"^(?:\d+|multiple)\s+locations?$", re.IGNORECASE
 )
+# Cap on concurrent tenant fetches — each tenant is its own host
+# ({tenant}.{region}.myworkdayjobs.com), so this isn't bounded by any single
+# domain's rate limit; it's just a ceiling on total in-flight connections.
+_MAX_TENANT_WORKERS = 8
 _US_CURATED_EMPLOYER_TYPES = {"university", "hospital", "nonprofit", "government"}
 
 
@@ -241,82 +246,130 @@ class WorkdayAdapter:
         # (measured: 5 joined terms → ~4 hits vs ~40 for a single term). So query
         # each keyword separately server-side and dedup per tenant by externalPath.
         queries = [k.strip() for k in keywords if k.strip()] or [""]
+
+        if len(self.tenants) == 1:
+            # Single tenant: no parallelism to gain, and this keeps the exact
+            # existing behavior (including the caller-supplied http client —
+            # tests inject a fake one here) unchanged.
+            yield from self._search_one_tenant(self.tenants[0], queries, keywords, results_wanted, http)
+            return
+
+        # Multiple tenants: each is its own host
+        # ({tenant}.{region}.myworkdayjobs.com), so CompliantHttpClient's
+        # per-domain rate limiter never serializes one tenant against another —
+        # the previous fully-sequential loop bought zero compliance benefit
+        # here, it was just unparallelized. One CompliantHttpClient per worker
+        # thread (same pattern as ingestion_service._fetch: disjoint domains,
+        # no shared state to race on). Note: unlike the sequential version,
+        # results_wanted is applied per-tenant, not as a tight global early-stop
+        # across tenants — acceptable since the only caller (_refresh_watchlist)
+        # passes an effectively-unbounded 10,000.
+        def _fetch_tenant(t: dict[str, Any]) -> list[dict[str, Any]]:
+            # Each worker owns its client for this call only — must close it
+            # itself (nothing else holds a reference to close it later). The
+            # previous version left this leaked: every multi-tenant refresh
+            # opened one httpx.Client per tenant and never closed any of
+            # them, growing open sockets/FDs without bound across repeated
+            # refreshes until something far away failed with "too many open
+            # files," with no log signal pointing back here.
+            client = CompliantHttpClient()
+            try:
+                return list(self._search_one_tenant(t, queries, keywords, results_wanted, client))
+            finally:
+                client.close()
+
         total_yielded = 0
-
-        for t in self.tenants:
-            if total_yielded >= results_wanted:
-                break
-            host = f"{t['tenant']}.{t['region']}.myworkdayjobs.com"
-            cxs_base = f"https://{host}/wday/cxs/{t['tenant']}/{t['site']}"
-            jobs_url = f"{cxs_base}/jobs"
-            seen_paths: set[str] = set()
-
-            for query in queries:
-                if total_yielded >= results_wanted:
-                    break
-                offset = 0
-                for _page in range(_MAX_PAGES):
+        max_workers = min(len(self.tenants), _MAX_TENANT_WORKERS)
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_fetch_tenant, t) for t in self.tenants]
+            for future in as_completed(futures):
+                for raw in future.result():
                     if total_yielded >= results_wanted:
                         break
-                    body = {
-                        "appliedFacets": {},
-                        "limit": _PAGE_LIMIT,
-                        "offset": offset,
-                        "searchText": query,
-                    }
-                    try:
-                        resp = http.post(jobs_url, json=body, api_source=True)
-                    except DomainBlockedError as exc:
-                        log.warning("Workday blocked (%s) — skipping tenant %s", exc, t["tenant"])
-                        break
-                    except Exception as exc:  # noqa: BLE001
-                        log.error("HTTP error on Workday tenant %s: %s", t["tenant"], exc)
-                        break
+                    yield raw
+                    total_yielded += 1
 
-                    if resp.status_code != 200:
-                        log.error(
-                            "Workday HTTP %s for tenant=%s — skipping",
-                            resp.status_code,
-                            t["tenant"],
-                        )
-                        break
+    def _search_one_tenant(
+        self,
+        t: dict[str, Any],
+        queries: list[str],
+        keywords: list[str],
+        results_wanted: int,
+        http: CompliantHttpClient,
+    ) -> Iterator[dict]:
+        """Yield raw job dicts from one Workday tenant across all queries/pages."""
+        total_yielded = 0
+        host = f"{t['tenant']}.{t['region']}.myworkdayjobs.com"
+        cxs_base = f"https://{host}/wday/cxs/{t['tenant']}/{t['site']}"
+        jobs_url = f"{cxs_base}/jobs"
+        seen_paths: set[str] = set()
 
-                    try:
-                        data = resp.json()
-                    except Exception as exc:  # noqa: BLE001
-                        log.error("Failed to decode Workday JSON (tenant=%s): %s", t["tenant"], exc)
-                        break
+        for query in queries:
+            if total_yielded >= results_wanted:
+                break
+            offset = 0
+            for _page in range(_MAX_PAGES):
+                if total_yielded >= results_wanted:
+                    break
+                body = {
+                    "appliedFacets": {},
+                    "limit": _PAGE_LIMIT,
+                    "offset": offset,
+                    "searchText": query,
+                }
+                try:
+                    resp = http.post(jobs_url, json=body, api_source=True)
+                except DomainBlockedError as exc:
+                    log.warning("Workday blocked (%s) — skipping tenant %s", exc, t["tenant"])
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    log.error("HTTP error on Workday tenant %s: %s", t["tenant"], exc)
+                    break
 
-                    postings: list[dict] = data.get("jobPostings") or []
-                    total = int(data.get("total") or 0)
-                    if not postings:
-                        break
+                if resp.status_code != 200:
+                    log.error(
+                        "Workday HTTP %s for tenant=%s — skipping",
+                        resp.status_code,
+                        t["tenant"],
+                    )
+                    break
 
-                    for posting in postings:
-                        if total_yielded >= results_wanted:
-                            break
-                        path = (posting.get("externalPath") or "").strip()
-                        if path and path in seen_paths:
-                            continue
-                        if path:
-                            seen_paths.add(path)
-                        # Workday searchText matches the full description, so a
-                        # query for "data" returns e.g. an HVAC role that mentions
-                        # data. Keep only TITLE-relevant roles (same rule as the
-                        # other ATS); empty keywords keep everything (prober path).
-                        if not keyword_title_match(str(posting.get("title") or ""), keywords):
-                            continue
-                        raw = self._build_raw(
-                            posting, host, cxs_base, t["site"], t["type"],
-                            t["country"], t["name"], http
-                        )
-                        if raw is not None:
-                            yield raw
-                            total_yielded += 1
+                try:
+                    data = resp.json()
+                except Exception as exc:  # noqa: BLE001
+                    log.error("Failed to decode Workday JSON (tenant=%s): %s", t["tenant"], exc)
+                    break
 
-                    offset += _PAGE_LIMIT
-                    if offset >= total:
+                postings: list[dict] = data.get("jobPostings") or []
+                total = int(data.get("total") or 0)
+                if not postings:
+                    break
+
+                for posting in postings:
+                    if total_yielded >= results_wanted:
                         break
+                    path = (posting.get("externalPath") or "").strip()
+                    if path and path in seen_paths:
+                        continue
+                    if path:
+                        seen_paths.add(path)
+                    # Workday searchText matches the full description, so a
+                    # query for "data" returns e.g. an HVAC role that mentions
+                    # data. Keep only TITLE-relevant roles (same rule as the
+                    # other ATS); empty keywords keep everything (prober path).
+                    if not keyword_title_match(str(posting.get("title") or ""), keywords):
+                        continue
+                    raw = self._build_raw(
+                        posting, host, cxs_base, t["site"], t["type"],
+                        t["country"], t["name"], http
+                    )
+                    if raw is not None:
+                        yield raw
+                        total_yielded += 1
+
+                offset += _PAGE_LIMIT
+                if offset >= total:
+                    break
 
     def _build_raw(
         self,

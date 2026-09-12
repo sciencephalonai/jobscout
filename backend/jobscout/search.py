@@ -54,6 +54,7 @@ def build_filters(
     remote: list[str] | None = None,
     visa: list[str] | None = None,
     source: list[str] | None = None,
+    company: list[str] | None = None,
     company_size: list[str] | None = None,
     exp: list[str] | None = None,
     employer_type: list[str] | None = None,
@@ -94,6 +95,12 @@ def build_filters(
         date_from:  Start of a custom date range (inclusive).
         date_to:    End of a custom date range (inclusive).
         source:     Adapter name (e.g. ``"adzuna"``).
+        company:    Employer display name, exact per job.company (e.g. ``"Citi"``) —
+                    the same values the ``company`` facet/dropdown surfaces. Powers
+                    "view only this company's jobs" from the Companies tab, but is a
+                    plain job filter so it composes with every other filter and is
+                    just as usable from For You / Discover / any other view that
+                    hits this same search path.
 
     Returns:
         A Weaviate ``Filter`` (possibly a compound AND) or ``None``.
@@ -127,6 +134,7 @@ def build_filters(
         ("remote_mode", remote),
         ("visa_sponsorship", visa),
         ("source", source),
+        ("company", company),
         ("company_size_bucket", company_size),
         ("employer_type", employer_type),
         ("security_clearance", security_clearance),

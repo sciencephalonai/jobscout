@@ -31,6 +31,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+from jobscout.adapters.ats_detail import join_smartrecruiters_sections
 from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, keyword_title_match
 from jobscout.adapters.greenhouse import normalize_company_entries
 
@@ -186,8 +187,7 @@ class SmartRecruitersAdapter:
                                 or (detail.get("applyUrl") or "").strip()
                                 or url_value
                             )
-                            sections = (detail.get("jobAd") or {}).get("sections") or {}
-                            desc_text = (sections.get("jobDescription") or {}).get("text") or ""
+                            desc_text = join_smartrecruiters_sections(detail)
                             if desc_text:
                                 description = html.unescape(desc_text)
 
