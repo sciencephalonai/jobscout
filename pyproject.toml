@@ -72,3 +72,11 @@ ignore_errors = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["backend/tests"]
+filterwarnings = [
+    "default",  # keep every warning visible except the two triaged below
+    # Triaged upstream deprecations — full rationale, revisit trigger, and a
+    # reverse-canary test (tests/test_known_advisories.py) for each:
+    # docs/KNOWN_ADVISORIES.md. Both are scoped to one message, not blanket.
+    "ignore:'_UnionGenericAlias' is deprecated:DeprecationWarning",  # google-genai, upstream
+    "ignore:Using .httpx. with .starlette.testclient. is deprecated:starlette.exceptions.StarletteDeprecationWarning",  # rejected httpx2 adoption
+]

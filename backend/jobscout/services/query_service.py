@@ -7,9 +7,10 @@ from __future__ import annotations
 import logging
 import time
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from typing import Any
 
-from jobscout.embed import embed_query
+from jobscout.embed import EmbeddingDimensionError, embed_query
 from jobscout.models import Job, JobsResponse, UserProfile
 from jobscout.normalize import normalize_text, normalize_title
 from jobscout.relational import RelationalStore
@@ -59,30 +60,87 @@ def _profile_search_query(profile: UserProfile) -> str | None:
     return " ".join(terms)[:1_500] or None
 
 
+# Same-company titles at/above this ratio are treated as the same posting —
+# e.g. "Sr. Software Engineer" vs "Senior Software Engineer" (0.90 differ by
+# more than normalize_title's whitespace/punctuation/casing pass alone
+# collapses). Matches the threshold skills.py already uses for fuzzy skill
+# matching; conservative on purpose — a missed merge just shows one extra
+# card, a wrongful merge hides a real distinct opening.
+_TITLE_FUZZY_THRESHOLD = 0.90
+# SequenceMatcher.ratio() is worst-case O(n*m) in string length; job titles are
+# unbounded (no max_length on Job.title) and come from scraped sources this
+# process doesn't control, so an adversarial or malformed source posting a
+# pathologically long title could make one dedupe pass expensive. Capping the
+# comparison length bounds the cost regardless of what a source sends, without
+# affecting any real title (job titles are never remotely this long).
+_TITLE_FUZZY_COMPARE_CAP = 200
+
+
 def _dedupe_jobs(jobs: list[Job]) -> list[Job]:
-    """Collapse near-duplicate reposts (same normalized company + title) within a
-    page, keeping the most authoritative source. The kept job carries
-    ``duplicate_count`` + ``also_on`` (the other sources). Page-scoped (MVP)."""
-    groups: dict[tuple[str, str], list[Job]] = {}
-    order: list[tuple[str, str]] = []
+    """Collapse near-duplicate reposts within a page, keeping the most
+    authoritative source. Company must match exactly after normalization
+    (never fuzzy-matched — two real companies with similar names must stay
+    distinct); titles are clustered by fuzzy ratio within each company so
+    cosmetic phrasing differences across sources (not just whitespace/casing)
+    still collapse. The kept job carries ``duplicate_count`` + ``also_on``
+    (the other sources). Page-scoped (MVP)."""
+    by_company: dict[str, list[tuple[str, Job]]] = {}
+    order: list[str] = []
     for j in jobs:
-        key = (normalize_text(j.company or ""), normalize_title(j.title or ""))
-        if key not in groups:
-            groups[key] = []
-            order.append(key)
-        groups[key].append(j)
+        company_key = normalize_text(j.company or "")
+        title_key = normalize_title(j.title or "")
+        if company_key not in by_company:
+            by_company[company_key] = []
+            order.append(company_key)
+        by_company[company_key].append((title_key, j))
 
     out: list[Job] = []
-    for key in order:
-        members = groups[key]
-        if len(members) == 1:
-            out.append(members[0])
-            continue
-        members.sort(key=lambda j: _SOURCE_AUTHORITY.get(j.source, _DEFAULT_AUTHORITY))
-        kept = members[0]
-        kept.duplicate_count = len(members) - 1
-        kept.also_on = sorted({m.source for m in members[1:]})
-        out.append(kept)
+    for company_key in order:
+        entries = by_company[company_key]
+        # Greedy clustering: each entry joins the first existing cluster whose
+        # representative (first member's) title is fuzzy-similar enough,
+        # else starts a new cluster. O(n^2) in cluster count per company,
+        # fine at page scale (<= ~50 jobs/company/page).
+        # Order-dependent by design: a title only ever compares against each
+        # cluster's ORIGINAL first member, never the newest. So A~B and B~C
+        # (both >= threshold) but A~C < threshold: if A creates the cluster,
+        # C compares only to A, fails, and starts its own cluster — the real
+        # A-B-C chain never fully merges. Accepted: a same-company chain with
+        # that much drift (each hop within threshold, but not the endpoints)
+        # is rare for real job titles, and single-link (vs. transitive)
+        # clustering is the conservative failure direction — a missed merge
+        # shows one extra card, never a wrongful one.
+        clusters: list[list[Job]] = []
+        reps: list[str] = []
+        for title_key, j in entries:
+            placed = False
+            title_capped = title_key[:_TITLE_FUZZY_COMPARE_CAP]
+            for idx, rep in enumerate(reps):
+                # Cap BOTH the equality fast-path and the ratio() fallback —
+                # `==` on two full-length strings is still O(len), so a source
+                # sending many same-company jobs with pathologically long,
+                # identical titles would pay the exact uncapped cost the cap
+                # exists to bound, just via this branch instead of ratio().
+                rep_capped = rep[:_TITLE_FUZZY_COMPARE_CAP]
+                if title_capped == rep_capped or SequenceMatcher(
+                    None, title_capped, rep_capped
+                ).ratio() >= _TITLE_FUZZY_THRESHOLD:
+                    clusters[idx].append(j)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([j])
+                reps.append(title_key)
+
+        for members in clusters:
+            if len(members) == 1:
+                out.append(members[0])
+                continue
+            members.sort(key=lambda j: _SOURCE_AUTHORITY.get(j.source, _DEFAULT_AUTHORITY))
+            kept = members[0]
+            kept.duplicate_count = len(members) - 1
+            kept.also_on = sorted({m.source for m in members[1:]})
+            out.append(kept)
     return out
 
 
@@ -124,6 +182,11 @@ def _semantic_scores(profile: UserProfile, store: WeaviateStore) -> dict[str, fl
             _sem_scores_cache.clear()
         _sem_scores_cache[key] = (time.monotonic(), scores)
         return scores
+    except EmbeddingDimensionError:
+        # A broken model/index dimension contract is a deploy-time config error,
+        # not a transient outage — don't let For You quietly degrade to
+        # deterministic ranking with only a warning. Surface it.
+        raise
     except Exception as exc:  # noqa: BLE001 — semantic is optional, never fatal
         log.warning("semantic scoring unavailable (%s) — deterministic only", exc)
         return {}

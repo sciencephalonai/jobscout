@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_model: str = "z-ai/glm-5.2"
     google_api_key: str = ""
+    # gemini-embedding-001 → 3072-dim output. The width is pinned separately as
+    # embed.EMBED_DIM and enforced on every write (the Weaviate index is
+    # dimension-locked); changing this model to one of a different width means a
+    # deliberate reindex, not just an env override.
     embed_model: str = "gemini-embedding-001"
     weaviate_url: str = "http://localhost:8080"
     # Vector-store write target: "both" (local always + cloud best-effort mirror),
@@ -50,6 +54,12 @@ class Settings(BaseSettings):
     embed_daily_budget: int = 500
     # Parallel source-fetch workers for ingestion (1 = sequential legacy behavior).
     ingest_fetch_workers: int = 6
+    # Parallel LLM enrichment workers per ingestion run. Enrichment (one
+    # chat-completion call per new job) was the dominant per-job latency in the
+    # ingest pipeline — sequential enrichment of e.g. 200 new jobs at ~1s/call
+    # is 200s+ before any of them are visible, dwarfing the (already
+    # parallelized) fetch phase and the (already batched) embed phase.
+    enrich_workers: int = 8
     # First-run seed: when the index is empty and an embedding key is present, run
     # ONE bounded background ingest over the fastest keyless sources so a fresh
     # deployment isn't empty. Runs once (a persisted marker prevents repeats).
