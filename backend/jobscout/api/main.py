@@ -12,6 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import duckdb
 from dotenv import set_key
 from fastapi import (
     BackgroundTasks,
@@ -53,6 +54,7 @@ from jobscout.models import (
     SavedSearch,
     TailoredResumeRecord,
     UserProfile,
+    validate_company_network_safety,
 )
 from jobscout.normalize import compute_job_id
 from jobscout.relational import RelationalStore, make_relational_store
@@ -97,12 +99,14 @@ from jobscout.services.query_service import (
     _profile_search_query,
     _semantic_scores,
 )
+from jobscout.services.registry import careers_url_for
 from jobscout.services.source_config import (
     _RUNTIME_SOURCE_OVERRIDES,
     _TOGGLABLE_SOURCES,
     _enabled_source_names,
     _load_sources_cfg,
 )
+from jobscout.source_intelligence import ACADEMIC_TIER1_TITLES
 from jobscout.store import COLLECTION_NAME, WeaviateStore
 from jobscout.tailor import (
     EligibilityError,
@@ -151,54 +155,105 @@ def _should_seed_first_run(
     return _index_is_empty(store)
 
 
+def _safe_close(store: Any, name: str) -> None:
+    """Close *store*, logging (not raising) if ``close()`` itself fails.
+
+    Used only while handling another exception (or during normal shutdown) —
+    a close failure must never mask the real error being propagated, and must
+    never stop a SECOND store's close from being attempted (Round 8 F-review:
+    both `weaviate_store.close()` and `relational_store.close()` used to be
+    called bare in the lifespan's except/finally blocks — an exception from
+    the first would skip the second, leaking it).
+    """
+    try:
+        store.close()
+    except Exception:
+        log.warning("%s_close_failed", name, exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Open the Weaviate + DuckDB stores for the app's lifetime, then close them."""
+    """Open the Weaviate + DuckDB stores for the app's lifetime, then close them.
+
+    Round 8 S3-T1: everything between opening the first store and ``yield`` can
+    throw (registry sync is self-guarded, but `make_relational_store()`,
+    `start_scheduler()`, and the seed-thread setup are not) — a failure there
+    used to leak whichever store(s) were already open (observed: a
+    `duckdb.IOException` from a stale lock left the Weaviate client's socket
+    open, "Con004" warning). Both acquire-and-fail paths below close what they
+    opened before re-raising.
+    """
     configure_logging()
-    # Both stores connect synchronously in their constructors.
     weaviate_store = WeaviateStore()
-    relational_store = make_relational_store()
-    app.state.weaviate_store = weaviate_store
-    app.state.relational_store = relational_store
-    # A crash mid-ingest leaves run rows stuck 'running' — reconcile them at startup.
-    reaped = relational_store.reap_stale_runs()
-    log.info("stores_open reaped_stale_runs=%s", reaped)
-    # Project every configured ATS board plus curated direct-apply target into
-    # the company registry. Only verified public boards are refreshable;
-    # bespoke/Oracle/company-hosted targets remain safe outbound links.
     try:
-        from jobscout.services.registry import register_configured_companies
-        n = register_configured_companies(relational_store, _load_sources_cfg())
-        log.info("configured_company_registry_synced count=%s", n)
-    except Exception as exc:  # noqa: BLE001 — never block startup on the sync
-        log.warning("configured company registry sync skipped (%s)", exc)
-    # Optional daily auto-refresh (OFF by default; see jobscout.scheduler).
-    from jobscout import scheduler as _sched
-    _sched.start_scheduler(
-        lambda: _refresh_watchlist(
-            weaviate_store, relational_store, settings.embed_daily_budget, []
+        relational_store = make_relational_store()
+    except duckdb.IOException as exc:
+        _safe_close(weaviate_store, "weaviate")
+        if "lock" in str(exc).lower():
+            raise RuntimeError(
+                f"Cannot open the DuckDB file — another process already holds its "
+                f"write lock. Find and stop it (the original error names the PID), "
+                f"or start via ./scripts/run.sh, which clears a lock left by a dead "
+                f"process automatically. Original error: {exc}"
+            ) from exc
+        raise
+    except Exception:
+        _safe_close(weaviate_store, "weaviate")
+        raise
+    try:
+        app.state.weaviate_store = weaviate_store
+        app.state.relational_store = relational_store
+        # A crash mid-ingest leaves run rows stuck 'running' — reconcile them at startup.
+        reaped = relational_store.reap_stale_runs()
+        log.info("stores_open reaped_stale_runs=%s", reaped)
+        # Project every configured ATS board plus curated direct-apply target into
+        # the company registry. Only verified public boards are refreshable;
+        # bespoke/Oracle/company-hosted targets remain safe outbound links.
+        try:
+            from jobscout.services.registry import register_configured_companies
+            n = register_configured_companies(relational_store, _load_sources_cfg())
+            log.info("configured_company_registry_synced count=%s", n)
+        except Exception as exc:  # noqa: BLE001 — never block startup on the sync
+            log.warning("configured company registry sync skipped (%s)", exc)
+        # Optional daily auto-refresh (OFF by default; see jobscout.scheduler).
+        from jobscout import scheduler as _sched
+        _sched.start_scheduler(
+            lambda: _refresh_watchlist(
+                weaviate_store, relational_store, settings.embed_daily_budget, []
+            )
         )
-    )
-    # First-run seed: make a fresh deployment non-empty with ONE bounded, live
-    # ingest (never a committed snapshot — jobs go stale). Runs in a background
-    # thread so startup isn't blocked; guarded so it happens at most once.
-    app.state.seeding = False
-    if _should_seed_first_run(weaviate_store, relational_store):
-        import threading
-        app.state.seeding = True
+        # First-run seed: make a fresh deployment non-empty with ONE bounded, live
+        # ingest (never a committed snapshot — jobs go stale). Runs in a background
+        # DAEMON thread so startup isn't blocked and it can't itself hold up
+        # process exit; guarded so it happens at most once. Note: the ingest it
+        # runs (`_run_ingestion`) opens its own short-lived, non-daemon
+        # `ThreadPoolExecutor`s, bounded by the embed budget — a shutdown signal
+        # arriving mid-seed can still delay process exit until those finish (not
+        # indefinitely; logged below for visibility, not silently).
+        app.state.seeding = False
+        if _should_seed_first_run(weaviate_store, relational_store):
+            import threading
+            app.state.seeding = True
 
-        def _seed_worker() -> None:
-            try:
-                seed_first_run(weaviate_store, relational_store)
-            finally:
-                app.state.seeding = False
+            def _seed_worker() -> None:
+                try:
+                    seed_first_run(weaviate_store, relational_store)
+                finally:
+                    app.state.seeding = False
 
-        threading.Thread(target=_seed_worker, name="first-run-seed", daemon=True).start()
+            threading.Thread(target=_seed_worker, name="first-run-seed", daemon=True).start()
+    except Exception:
+        _safe_close(weaviate_store, "weaviate")
+        _safe_close(relational_store, "relational")
+        raise
     try:
         yield
     finally:
-        weaviate_store.close()
-        relational_store.close()
+        if app.state.seeding:
+            log.warning("shutdown_during_first_run_seed — process exit may be "
+                        "delayed until the seed's in-flight embed batch finishes")
+        _safe_close(weaviate_store, "weaviate")
+        _safe_close(relational_store, "relational")
         log.info("stores_closed")
 
 
@@ -353,7 +408,12 @@ async def health(request: Request) -> dict[str, Any]:
     provider, llm_key, _model = active_llm_configuration()
     store: WeaviateStore = request.app.state.weaviate_store
     try:
-        weaviate_ok = bool(store._client.is_ready())
+        # is_ready() is a blocking network call — running it directly on the
+        # event loop (uvicorn is single-worker here) stalls EVERY other
+        # request, including unrelated ones, whenever Weaviate is slow to
+        # respond (e.g. under write pressure from a large watchlist refresh).
+        # Offload it like every other blocking call in this file.
+        weaviate_ok = bool(await run_in_threadpool(store._client.is_ready))
     except Exception:  # noqa: BLE001
         weaviate_ok = False
 
@@ -404,6 +464,10 @@ async def list_jobs(
         None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
     ),
     source: list[str] | None = Query(None, description="repeatable source name"),
+    company: list[str] | None = Query(
+        None, description="repeatable employer display name (exact per job.company) — "
+        "filter to one or more specific companies, from For You/Discover/any view"
+    ),
     company_size: list[str] | None = Query(
         None, description="repeatable size bucket: 1-50|51-200|201-500|501-1000|1001-5000|5000+"
     ),
@@ -491,7 +555,17 @@ async def list_jobs(
     page_size: int = Query(20, ge=1, le=200),
     background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
 ) -> JobsResponse:
-    """Search/browse jobs with filters; with a profile, attach verdicts, apply recommendation gating, and self-refill a sparse For You feed."""
+    """Search/browse jobs with filters; with a profile, attach verdicts, apply
+    recommendation gating, and self-refill a sparse For You feed.
+
+    ``recommendation_only=true`` (needs ``profile_id``) returns only jobs past
+    every profile-fit gate; ``target_min`` then progressively widens the
+    lookback through ~1 month without adding unrelated filler (ignored if
+    ``date_range`` is set). A sparse/stale recommendation request kicks off a
+    deduplicated, cooldown- and quota-bounded background refill and reports
+    ``recommendation_refreshing=true``. Cost: a recommendation refill spends
+    DeepSeek + Gemini calls per new job — mind the Gemini free-tier daily cap.
+    """
     from_d, to_d, preset = _date_range_to_dates(date_range, date_from, date_to)
     store: WeaviateStore = request.app.state.weaviate_store
 
@@ -509,6 +583,7 @@ async def list_jobs(
             remote=remote,
             visa=visa,
             source=source,
+            company=company,
             company_size=company_size,
             exp=exp,
             employer_type=employer_type,
@@ -775,8 +850,16 @@ async def list_jobs(
                 _profile_autofetch_and_clear,
                 # Raw target titles skew senior on most boards; entry terms also
                 # capture "New Grad SWE 2026"-style titles that the verdict
-                # gates actually let through for a junior profile.
-                [*profile.target_titles, "new grad", "early career", "2026 graduate"],
+                # gates actually let through for a junior profile. Academic
+                # Tier 1 titles surface research-lab/university roles that
+                # never appear under an industry title (see
+                # source_intelligence.ACADEMIC_TIER1_TITLES) — added only for
+                # cap-exempt-preferring profiles, since that's the population
+                # actually looking for this track.
+                [
+                    *profile.target_titles, "new grad", "early career", "2026 graduate",
+                    *(ACADEMIC_TIER1_TITLES if profile.prefer_cap_exempt else ()),
+                ],
                 request.app.state.weaviate_store,
                 request.app.state.relational_store,
                 profile,
@@ -2165,7 +2248,9 @@ async def list_companies(
     direct_apply_only: bool | None = Query(None),
     sort: str = Query("open_roles", description="open_roles|last_checked|name|tier"),
 ) -> list[Company]:
-    """List/filter the company registry."""
+    """List/filter the company registry (the watched-employer entities behind
+    the ATS boards). Unauthenticated read of a global, non-user-scoped table.
+    ``sort`` = open_roles | last_checked | name | tier."""
     rel: RelationalStore = request.app.state.relational_store
     return rel.list_companies(
         tier=tier, ats=ats, size=size, h1b_sponsor=h1b_sponsor,
@@ -2286,6 +2371,36 @@ async def validate_company_ats(body: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+@app.post("/api/companies/parse-url", tags=["companies"])
+async def parse_company_from_url(body: dict[str, Any]) -> dict[str, Any]:
+    """Paste a job-posting or careers-page URL → auto-detect ATS + probe it live.
+
+    Cleans the URL (strips query/tracking params), matches it against known
+    ATS domain patterns, and — if recognized — validates immediately via the
+    same probe /validate uses. A job-posting URL is fully self-describing for
+    every supported vendor (Workday especially: tenant+region+site all appear
+    in one string), so this collapses the "guess the slug/region/site, hit
+    404, retype" loop into one paste.
+    """
+    url = str(body.get("url", "")).strip()
+    if not url:
+        return {"parsed": False, "error": "url is required"}
+    clean = url.split("?", 1)[0].split("#", 1)[0]
+    parsed = parse_company_url(clean)
+    if parsed is None:
+        return {
+            "parsed": False,
+            "error": "Unrecognized URL — doesn't match a supported ATS domain. Fill in the form manually.",
+        }
+    probe = _probe_ats_slug(
+        ats=parsed["ats"],
+        slug=parsed["slug"],
+        region=parsed.get("region", "wd1"),
+        site=parsed.get("site", "External"),
+    )
+    return {"parsed": True, **parsed, **probe}
+
+
 @app.post("/api/companies/discover", tags=["companies"])
 async def discover_companies(body: dict[str, Any], request: Request) -> list[dict[str, Any]]:
     """Discover ATS boards for companies seen in the job index but not yet watched.
@@ -2296,6 +2411,7 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     4. Return verified candidates sorted by job_count desc (max 20)
     """
     import re
+    from collections import Counter
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     store: WeaviateStore = request.app.state.weaviate_store
@@ -2305,7 +2421,13 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     try:
         from weaviate.classes.query import Filter as _F
         coll = store._client.collections.get("Job")
-        # Aggregator sources only — ATS-adapter jobs are already in the registry
+        # Aggregator sources only — ATS-adapter jobs are already in the registry.
+        # detect_recruiter_post() unconditionally flags every aggregator-sourced
+        # job as is_recruiter_post=True (correct for scoring: "prefer the direct
+        # employer source"), which made an earlier is_recruiter_post==False
+        # filter here self-contradicting with the source filter — the combined
+        # query matched zero jobs, always, for every user. Filter dropped;
+        # unnamed-employer noise is filtered by the len(name) > 1 check below.
         agg_sources = [
             "adzuna", "remotive", "arbeitnow", "jobicy", "remoteok",
             "workingnomads", "themuse", "jobrightai", "rss",
@@ -2313,29 +2435,32 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
         source_filter = _F.any_of([
             _F.by_property("source").equal(s) for s in agg_sources
         ])
-        recruiter_filter = _F.by_property("is_recruiter_post").equal(False)
-        combined = _F.all_of([source_filter, recruiter_filter])
 
         resp = coll.query.fetch_objects(
-            filters=combined,
+            filters=source_filter,
             limit=600,
             return_properties=["company"],
         )
-        from collections import Counter
         name_counts: Counter[str] = Counter()
         for obj in resp.objects:
             raw = obj.properties.get("company")
             name: str = str(raw) if raw else ""
             if name and len(name) > 1:
                 name_counts[name] += 1
-    except Exception:  # noqa: BLE001
+    except Exception:
+        log.warning("discover_companies_query_failed", exc_info=True)
         name_counts = Counter()
 
     if not name_counts:
         return []
 
     # --- Step 2: filter out already-registered companies ---
-    existing_names = {c.name.lower() for c in rel.list_companies()}
+    registered = rel.list_companies()
+    existing_names = {c.name.lower() for c in registered}
+    # Guard against name/slug drift (e.g. a company registered with its slug
+    # as the display name): also exclude by guessed (ats, slug), so a probe
+    # hit that would resolve to an already-registered board never resurfaces.
+    existing_keys = {(c.ats, c.slug) for c in registered}
     candidates = [
         (name, count) for name, count in name_counts.most_common(80)
         if name.lower() not in existing_names
@@ -2361,6 +2486,8 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
         """Live-probe one ATS board slug and report whether it serves jobs."""
         for slug in _slug_variants(name):
             for ats in _ATS_ORDER:
+                if (ats, slug) in existing_keys:
+                    continue
                 result = _probe_ats_slug(ats, slug, timeout=5)
                 if result["valid"] and (result.get("job_count") or 0) > 0:
                     return {
@@ -2384,11 +2511,102 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     return results[:20]
 
 
-@app.post("/api/companies", response_model=Company, tags=["companies"])
-async def upsert_company(company: Company, request: Request) -> Company:
-    """Add or update a company in the registry / watchlist."""
+_URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    # Greenhouse: job-boards.greenhouse.io/{slug}[/jobs/{id}], legacy boards.greenhouse.io/{slug}
+    ("greenhouse", re.compile(
+        r"^https?://(?:job-boards|boards)\.greenhouse\.io/([A-Za-z0-9._-]+)(?:/|$)"
+    )),
+    # Lever: jobs.lever.co/{slug}[/{posting-id}]
+    ("lever", re.compile(r"^https?://jobs\.lever\.co/([A-Za-z0-9._-]+)(?:/|$)")),
+    # Ashby: jobs.ashbyhq.com/{slug}[/{posting-id}] — case-sensitive slugs
+    ("ashby", re.compile(r"^https?://jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)(?:/|$)")),
+    # SmartRecruiters: careers.smartrecruiters.com/{slug}[/{posting-id}]
+    ("smartrecruiters", re.compile(
+        r"^https?://careers\.smartrecruiters\.com/([A-Za-z0-9._-]+)(?:/|$)"
+    )),
+]
+# Workday: {tenant}.{region}.myworkdayjobs.com/[{locale}/]{site}/... — tenant,
+# region (wd1/wd5/wd503…), and site are all present in one string, which is
+# exactly what a job-posting URL self-describes and a manual form entry kept
+# getting wrong this session. Most real Workday URLs insert a locale segment
+# (en-US, en-GB, fr-CA…) before the site slug — e.g.
+# psu.wd1.myworkdayjobs.com/en-US/PSU_Staff/job/... — so that has to be
+# skipped, not captured as the site (caught via testing against real PSU/
+# Northeastern/Fiserv URLs; Citi's URL had no locale segment and masked this).
+_WORKDAY_URL_RE = re.compile(
+    r"^https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)"
+)
+
+
+def parse_company_url(url: str) -> dict[str, str] | None:
+    """Extract {ats, slug[, region, site]} from a pasted job or careers-page URL.
+
+    Returns None for an unrecognized domain — callers fall back to the manual
+    form. Doesn't hit the network; validation is a separate step so a bad
+    parse and a bad slug report as distinct errors.
+    """
+    url = url.strip()
+    workday_match = _WORKDAY_URL_RE.match(url)
+    if workday_match:
+        tenant, region, site = workday_match.groups()
+        return {"ats": "workday", "slug": tenant, "region": region, "site": site}
+    for ats, pattern in _URL_PATTERNS:
+        match = pattern.match(url)
+        if match:
+            return {"ats": ats, "slug": match.group(1)}
+    return None
+
+
+@app.post("/api/companies", tags=["companies"])
+async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
+    """Add or update a company in the registry / watchlist.
+
+    Keyed by (ats, slug) — adding one that's already there silently updated
+    it with no signal either way. ``already_existed`` lets callers show
+    "already in your watchlist" instead of implying a fresh add.
+    """
+    # This is the user-input trust boundary for slug/region/site — they feed
+    # an outbound Workday host/path on every scheduled refresh (see
+    # validate_company_network_safety's docstring). The seed-sync path is
+    # separately trusted (source-controlled YAML).
+    err = validate_company_network_safety(company)
+    if err:
+        raise HTTPException(status_code=422, detail=err)
+    if not company.careers_url:
+        company.careers_url = careers_url_for(company.ats, company.slug, company.region, company.site)
     rel: RelationalStore = request.app.state.relational_store
-    return rel.upsert_company(company)
+    already_existed = rel.get_company(company.ats, company.slug) is not None
+    saved = rel.upsert_company(company)
+    return {"company": saved, "already_existed": already_existed}
+
+
+@app.post("/api/companies/sync-from-seed", tags=["companies"])
+async def sync_companies_from_seed(request: Request) -> dict[str, Any]:
+    """Re-project sources.yaml + sources.discovered.yaml into the DuckDB
+    registry right now, without a restart. Same projection lifespan() already
+    runs at startup — this is the manual "seed -> backend" trigger for after
+    hand-editing sources.yaml or running probe_workday.py --write-sources.
+    """
+    from jobscout.services.registry import register_configured_companies
+
+    rel: RelationalStore = request.app.state.relational_store
+    count = await run_in_threadpool(register_configured_companies, rel, _load_sources_cfg())
+    return {"synced": count}
+
+
+@app.post("/api/companies/export-to-seed", tags=["companies"])
+async def export_companies_to_seed(request: Request) -> dict[str, Any]:
+    """Write every registry company NOT yet in source control into
+    sources.discovered.yaml ("backend -> seed"). Companies added via discover,
+    the "Add to watchlist" modal, or paste-a-link only ever land in DuckDB —
+    this is what makes them survive a Weaviate/DuckDB wipe or a fresh clone.
+    Idempotent; safe to click any time.
+    """
+    from jobscout.services.registry import export_registry_to_discovered
+
+    rel: RelationalStore = request.app.state.relational_store
+    result = await run_in_threadpool(export_registry_to_discovered, rel, _load_sources_cfg())
+    return result
 
 
 @app.post("/api/companies/refresh", tags=["companies"])
@@ -2399,21 +2617,27 @@ async def refresh_watchlist(
 ) -> dict[str, Any]:
     """Kick off an incremental refresh of the enabled watchlist (background).
 
-    Body: ``{"keywords": [...], "budget": 500}``. Ingests only NEW jobs, capped at
-    ``budget`` embeds (defaults to ``settings.embed_daily_budget``). Runs in the
-    background; new jobs appear in ``/api/jobs`` and ``last_checked`` updates.
+    Body: ``{"keywords": [...], "budget": 500, "companies": ["citi", "Stripe"]}``.
+    ``companies`` is optional — omit it to refresh every enabled company (the
+    default); pass one or more slugs/names to refresh only those (a focused
+    re-check of a single employer or a hand-picked few). Ingests only NEW jobs,
+    capped at ``budget`` embeds (defaults to ``settings.embed_daily_budget``).
+    Runs in the background; new jobs appear in ``/api/jobs`` and
+    ``last_checked`` updates.
     """
     keywords: list[str] = body.get("keywords", [])
     budget = int(body.get("budget", settings.embed_daily_budget))
+    companies_filter: list[str] | None = body.get("companies") or None
     weaviate_store: WeaviateStore = request.app.state.weaviate_store
     relational_store: RelationalStore = request.app.state.relational_store
-    enabled_n = len(
-        [c for c in relational_store.enabled_companies() if c.ats in _REFRESH_ADAPTER]
-    )
+    targeted = [c for c in relational_store.enabled_companies() if c.ats in _REFRESH_ADAPTER]
+    if companies_filter:
+        wanted = {s.lower() for s in companies_filter}
+        targeted = [c for c in targeted if c.slug.lower() in wanted or c.name.lower() in wanted]
     background_tasks.add_task(
-        _refresh_watchlist, weaviate_store, relational_store, budget, keywords
+        _refresh_watchlist, weaviate_store, relational_store, budget, keywords, companies_filter
     )
-    return {"status": "running", "companies": enabled_n, "budget": budget}
+    return {"status": "running", "companies": len(targeted), "budget": budget}
 
 
 @app.get("/api/sources/status", tags=["operations"])
@@ -2534,7 +2758,8 @@ async def mark_saved_search_seen(search_id: str, request: Request) -> dict[str, 
 
 @app.delete("/api/saved-searches/{search_id}", tags=["operations"])
 async def delete_saved_search(search_id: str, request: Request) -> dict[str, str]:
-    """Delete a saved search."""
+    """Delete a saved search. Scoped to the caller — a non-owner gets 404
+    (never 403), so the whole IDOR class stays impossible."""
     relational: RelationalStore = request.app.state.relational_store
     _owned_search_or_404(relational, search_id, request)
     relational.delete_saved_search(search_id)
