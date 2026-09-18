@@ -336,6 +336,7 @@ def execute_search(
     page: int,
     page_size: int,
     include_facets: bool = True,
+    count_only: bool = False,
 ) -> JobsResponse:
     """Execute a Weaviate query and return a paginated :class:`~jobscout.models.JobsResponse`.
 
@@ -355,12 +356,27 @@ def execute_search(
         sort:       ``posted_desc | relevance | salary_desc``.
         page:       1-based page number.
         page_size:  Number of results per page.
+        count_only: Skip the hybrid/vector search and facets entirely — just
+            the ``total`` aggregate (filter-based, doesn't need ``q`` at all).
+            For a caller (``_count_matches``, "new since X" badges) that only
+            ever reads ``res.total``: without this, a non-empty ``q`` still
+            paid a real ``embed_query`` call every poll for a page of jobs
+            nothing used — a real, recurring embed-quota cost for a plain
+            count. ``jobs``/``facets`` come back empty regardless of ``q``.
 
     Returns:
         :class:`~jobscout.models.JobsResponse` with jobs, total, and facets.
     """
     collection = store._client.collections.get(COLLECTION_NAME)
     offset = (page - 1) * page_size
+
+    if count_only:
+        try:
+            count_result = collection.aggregate.over_all(filters=filters, total_count=True)
+            total = count_result.total_count or 0
+        except Exception:
+            total = 0
+        return JobsResponse(total=total, page=page, page_size=page_size, jobs=[], facets={})
 
     if q and q.strip():
         # Hybrid: BM25 + pre-computed vector. Weaviate hybrid paging is

@@ -7,6 +7,7 @@ between modules can't silently break an endpoint's contract.
 
 from __future__ import annotations
 
+import jobscout.api.main as main
 import jobscout.resume as resume
 import jobscout.services.ingestion_service as ingestion_service
 from jobscout.config import settings
@@ -59,6 +60,45 @@ def test_jobs_filters_and_match_sort_with_profile(client):
     r = client.get(f"/api/jobs?profile_id={pid}&sort=match&exp=entry&everify=true")
     assert r.status_code == 200
     assert "jobs" in r.json()
+
+
+def test_sync_frontend_api_port_defaults_to_8000_bare(monkeypatch, tmp_path):
+    """A bare `uvicorn ...:app --reload` (no --port) must write 8000 —
+    uvicorn's own real default — not silently leave a stale value from an
+    earlier `scripts/run.sh` run (which prefers 8001) in place."""
+    (tmp_path / "frontend").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main.sys, "argv", ["uvicorn", "backend.jobscout.api.main:app", "--reload"])
+    main._sync_frontend_api_port()
+    assert (tmp_path / "frontend" / ".env.local").read_text() == "VITE_API_PORT=8000\n"
+
+
+def test_sync_frontend_api_port_honors_explicit_port(monkeypatch, tmp_path):
+    (tmp_path / "frontend").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main.sys, "argv", ["uvicorn", "backend.jobscout.api.main:app", "--port", "8001"])
+    main._sync_frontend_api_port()
+    assert (tmp_path / "frontend" / ".env.local").read_text() == "VITE_API_PORT=8001\n"
+
+
+def test_sync_frontend_api_port_never_raises_with_no_frontend_dir(monkeypatch, tmp_path):
+    """Best-effort: a repo checked out without a frontend/ dir must not crash startup."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main.sys, "argv", ["uvicorn", "backend.jobscout.api.main:app"])
+    main._sync_frontend_api_port()  # must not raise
+    assert not (tmp_path / "frontend").exists()
+
+
+def test_jobs_count_since(client):
+    """Round 9 S3-T2: the browse-view 'N new jobs' banner endpoint."""
+    r = client.get("/api/jobs/count-since?since=2020-01-01T00:00:00Z")
+    assert r.status_code == 200
+    assert isinstance(r.json()["count"], int)
+
+
+def test_jobs_count_since_rejects_bad_timestamp(client):
+    r = client.get("/api/jobs/count-since?since=not-a-date")
+    assert r.status_code == 422
 
 
 def test_profiles_crud(client):

@@ -7,12 +7,11 @@ from __future__ import annotations
 import logging
 import time
 from datetime import date, datetime
-from difflib import SequenceMatcher
 from typing import Any
 
 from jobscout.embed import EmbeddingDimensionError, embed_query
 from jobscout.models import Job, JobsResponse, UserProfile
-from jobscout.normalize import normalize_text, normalize_title
+from jobscout.normalize import normalize_text, normalize_title, titles_fuzzy_match
 from jobscout.relational import RelationalStore
 from jobscout.search import build_filters, execute_search
 from jobscout.services.source_config import _DEFAULT_AUTHORITY, _SOURCE_AUTHORITY
@@ -65,15 +64,11 @@ def _profile_search_query(profile: UserProfile) -> str | None:
 # more than normalize_title's whitespace/punctuation/casing pass alone
 # collapses). Matches the threshold skills.py already uses for fuzzy skill
 # matching; conservative on purpose — a missed merge just shows one extra
-# card, a wrongful merge hides a real distinct opening.
+# card, a wrongful merge hides a real distinct opening. This is a DISPLAY-only
+# dedup (cosmetic UI grouping) — deliberately looser than the ingestion-time
+# repost check in ingestion_service.py, which uses its own, much stricter
+# threshold since a false positive there means a job is never embedded at all.
 _TITLE_FUZZY_THRESHOLD = 0.90
-# SequenceMatcher.ratio() is worst-case O(n*m) in string length; job titles are
-# unbounded (no max_length on Job.title) and come from scraped sources this
-# process doesn't control, so an adversarial or malformed source posting a
-# pathologically long title could make one dedupe pass expensive. Capping the
-# comparison length bounds the cost regardless of what a source sends, without
-# affecting any real title (job titles are never remotely this long).
-_TITLE_FUZZY_COMPARE_CAP = 200
 
 
 def _dedupe_jobs(jobs: list[Job]) -> list[Job]:
@@ -114,17 +109,8 @@ def _dedupe_jobs(jobs: list[Job]) -> list[Job]:
         reps: list[str] = []
         for title_key, j in entries:
             placed = False
-            title_capped = title_key[:_TITLE_FUZZY_COMPARE_CAP]
             for idx, rep in enumerate(reps):
-                # Cap BOTH the equality fast-path and the ratio() fallback —
-                # `==` on two full-length strings is still O(len), so a source
-                # sending many same-company jobs with pathologically long,
-                # identical titles would pay the exact uncapped cost the cap
-                # exists to bound, just via this branch instead of ratio().
-                rep_capped = rep[:_TITLE_FUZZY_COMPARE_CAP]
-                if title_capped == rep_capped or SequenceMatcher(
-                    None, title_capped, rep_capped
-                ).ratio() >= _TITLE_FUZZY_THRESHOLD:
+                if titles_fuzzy_match(title_key, rep, threshold=_TITLE_FUZZY_THRESHOLD):
                     clusters[idx].append(j)
                     placed = True
                     break
@@ -251,5 +237,10 @@ def _count_matches(
     res = execute_search(
         store=store, q=filters.get("q"), alpha=float(filters.get("alpha", 0.5)),
         filters=f, sort="relevance", page=1, page_size=1,
+        count_only=True,  # Round 9 F2 fix: only res.total is ever read — skip
+                          # the real embed_query() call + hybrid search + 8
+                          # facet aggregates a plain count never used. This was
+                          # ALSO a pre-existing cost on the saved-search "new
+                          # for me" badge, not just this round's new endpoint.
     )
     return res.total

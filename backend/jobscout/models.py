@@ -267,6 +267,8 @@ class RunLog(BaseModel):
     count_seen: int = 0
     count_filtered: int = 0
     count_closed: int = 0
+    count_skipped_fuzzy: int = 0
+    count_skipped_denylist: int = 0
     error: str | None = None
     status: Literal["running", "done", "failed"] = "running"
 

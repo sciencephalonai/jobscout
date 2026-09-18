@@ -40,7 +40,7 @@ from jobscout.enrich import (
     llm_is_configured,
 )
 from jobscout.models import Job, RunLog, UserProfile, validate_company_network_safety
-from jobscout.normalize import is_us_job, raw_to_job
+from jobscout.normalize import is_us_job, normalize_title, raw_to_job, titles_fuzzy_match
 from jobscout.relational import RelationalStore
 from jobscout.services import scoring_cache
 from jobscout.services.source_config import (
@@ -92,6 +92,15 @@ _EMBED_BATCH_SIZE = 20
 # for many minutes inside one pool worker. 8 min is generous for a real board.
 _FETCH_ATS_DEADLINE_S = 480
 
+# Cross-source repost dedup (_is_fuzzy_duplicate) is destructive — a false
+# positive means a genuinely new job is never embedded at all — unlike
+# query_service's display-only dedup threshold (_TITLE_FUZZY_THRESHOLD,
+# 0.90), where a false positive only merges a UI grouping. Deliberately
+# stricter and NOT shared with that constant. Found via review: 0.90 let
+# "Senior Data Engineer" collide with "Senior Data Engineer II" (ratio
+# 0.93) — two distinct postings.
+_FUZZY_DEDUP_SUPPRESS_THRESHOLD = 0.97
+
 
 def _apply_deterministic_eligibility(job: Job) -> None:
     """Apply explicit work-authorization wording before any LLM can infer it."""
@@ -103,6 +112,45 @@ def _apply_deterministic_eligibility(job: Job) -> None:
         job.citizenship_required = True
     if signals["security_clearance"] == "required":
         job.security_clearance = "required"
+
+
+def _is_fuzzy_duplicate(job: Job, weaviate_store: WeaviateStore) -> bool:
+    """True if an already-indexed job for the same company has a
+    fuzzy-similar title — a likely cross-source repost that would otherwise
+    spend a fresh embed on a posting already in the index under a different
+    ``job_id`` (``compute_job_id`` only catches an EXACT normalized
+    company+title+city match; a source that phrases either differently gets a
+    different hash and sails past that check).
+
+    Cheap: one company-scoped Weaviate fetch (no vector search, no embed
+    spent), then the same shared ``titles_fuzzy_match`` helper
+    ``query_service._dedupe_jobs`` uses for the display "+N also on" badge —
+    reused here, not reimplemented. The THRESHOLD is deliberately NOT
+    shared, though (see ``_FUZZY_DEDUP_SUPPRESS_THRESHOLD``): that display
+    check is cosmetic (a false positive just merges a UI grouping, the job
+    stays indexed and searchable); this check is destructive (a false
+    positive means the job is never embedded at all) and needs a much
+    tighter bar.
+
+    Round 9 S1-T3. Known gaps:
+    - `WeaviateStore.find_by_company` matches the company string exactly, so
+      a company name formatted differently across sources isn't caught —
+      see that method's docstring.
+    - Two genuinely different postings at the same company with very
+      similar titles ("Senior Data Engineer" vs "Senior Data Engineer II")
+      could still collide at a high threshold; `_FUZZY_DEDUP_SUPPRESS_THRESHOLD`
+      trades a little recall for not silently dropping real, distinct jobs.
+    """
+    if not job.company:
+        return False
+    title_norm = normalize_title(job.title or "")
+    if not title_norm:
+        return False
+    for existing in weaviate_store.find_by_company(job.company):
+        existing_norm = normalize_title(existing.title or "")
+        if titles_fuzzy_match(title_norm, existing_norm, threshold=_FUZZY_DEDUP_SUPPRESS_THRESHOLD):
+            return True
+    return False
 
 
 def _is_profile_candidate(job: Job, profile: UserProfile) -> bool:
@@ -440,18 +488,39 @@ def _run_ingestion(
             client.close()
 
     fetch_workers = max(1, int(settings.ingest_fetch_workers))
+    # Round 9 S3-review fix: write each adapter's 'running' row BEFORE
+    # dispatching its fetch, not after. `get_sources_status` (the live
+    # progress list's data source) returns the latest run PER SOURCE
+    # globally — with no row for this run yet, a source not yet started
+    # showed its previous run's stale done/failed status as if it were
+    # this run's progress. Pre-creating the row makes every adapter show
+    # "running" the instant this run starts, not just once its fetch ends.
+    run_logs: dict[str, RunLog] = {
+        adapter.name: relational_store.start_run(adapter.name) for adapter in adapters
+    }
     with ThreadPoolExecutor(max_workers=fetch_workers) as pool:
         futures = [pool.submit(_fetch, adapter) for adapter in adapters]
         for future in as_completed(futures):
             adapter, raws, fetch_error = future.result()
             if stop_reason:
-                continue  # budget reached / quota hit — skip processing the rest
-            run_log: RunLog = relational_store.start_run(adapter.name)
+                # Budget/quota hit on an earlier adapter — this one's raws are
+                # never processed. Its 'running' row (pre-created above) must
+                # still be closed out, or it's stuck 'running' forever in
+                # `get_sources_status` until some LATER run overwrites it.
+                relational_store.finish_run(
+                    run_id=run_logs[adapter.name].id,
+                    count_ingested=0, count_failed=0,
+                    error=f"skipped: {stop_reason}",
+                )
+                continue
+            run_log: RunLog = run_logs[adapter.name]
             count_ingested = 0
             count_failed = 0
             count_seen = 0
             count_filtered = 0
             count_skipped = 0  # already-indexed jobs skipped (no embed spent)
+            count_skipped_fuzzy = 0  # cross-source repost, different job_id (Round 9)
+            count_skipped_denylist = 0  # obviously-unrelated occupation (Round 9)
             error_msg: str | None = fetch_error
             pending: list[tuple[Job, str, str]] = []
             flush_failed_on_quota = False
@@ -514,6 +583,17 @@ def _run_ingestion(
                             title=job.title,
                         ):
                             continue
+                        if profile is None and _OBVIOUS_UNRELATED_TITLES.search(job.title or ""):
+                            # Nursing/clinical/etc titles a data/tech job board
+                            # has no business embedding when there's no profile
+                            # to judge against. When a profile IS given,
+                            # _is_profile_candidate below applies this same
+                            # regex WITH its carve-out (a profile that
+                            # explicitly targets one of these titles keeps it) —
+                            # checking here unconditionally would make that
+                            # carve-out unreachable.
+                            count_skipped_denylist += 1
+                            continue
 
                         _apply_deterministic_eligibility(job)
                         if profile is not None and not _is_profile_candidate(job, profile):
@@ -529,6 +609,12 @@ def _run_ingestion(
                         existing = weaviate_store.get_by_id(job.job_id)
                         if existing is not None and existing.enrichment_status == "done":
                             count_skipped += 1
+                            continue
+                        if existing is None and _is_fuzzy_duplicate(job, weaviate_store):
+                            # Same posting, different job_id hash (title/company
+                            # phrased differently by this source) — don't spend
+                            # an embed re-indexing what's already searchable.
+                            count_skipped_fuzzy += 1
                             continue
 
                         prepped.append((job, existing, company_key))
@@ -694,8 +780,10 @@ def _run_ingestion(
                 )
 
             log.info(
-                "adapter_done adapter=%s new=%s skipped(existing)=%s failed=%s",
-                adapter.name, count_ingested, count_skipped, count_failed,
+                "adapter_done adapter=%s new=%s skipped(existing)=%s skipped(fuzzy_dup)=%s "
+                "skipped(denylist)=%s failed=%s",
+                adapter.name, count_ingested, count_skipped, count_skipped_fuzzy,
+                count_skipped_denylist, count_failed,
             )
             relational_store.finish_run(
                 run_id=run_log.id,
@@ -703,6 +791,8 @@ def _run_ingestion(
                 count_failed=count_failed,
                 count_seen=count_seen,
                 count_filtered=count_filtered,
+                count_skipped_fuzzy=count_skipped_fuzzy,
+                count_skipped_denylist=count_skipped_denylist,
                 error=error_msg or stop_reason,
             )
     # Job records changed → memoized verdicts are stale.
@@ -973,6 +1063,7 @@ def _refresh_watchlist(
                 if embeds_used >= budget or len(raws) >= raw_cap or time.monotonic() > deadline:
                     partial = True
                     if time.monotonic() > deadline:
+                        deadline_hit_ats.add(ats)
                         log.warning(
                             "refresh_fetch_deadline ats=%s raws=%s after=%ss",
                             ats, len(raws), _FETCH_ATS_DEADLINE_S,
@@ -984,8 +1075,18 @@ def _refresh_watchlist(
 
     embeds_used = new_jobs = 0
     closed_jobs = 0
+    skipped_fuzzy = 0  # cross-source repost, different job_id (Round 9)
+    skipped_denylist = 0  # obviously-unrelated occupation (Round 9)
     refreshed: set[str] = set()
     stopped_early = False
+    # Round 9 S2-T1 council instrument: does the wall-clock deadline ever cut a
+    # fetch short WHILE embed budget is still unspent? That's the specific
+    # pattern that would justify overlapping enrich+embed across sources
+    # (Sprint 2's proposed fix) — without it, this fixed-daily-quota, single-
+    # user tool has no evidence the serialized pipeline actually costs
+    # anything. Council verdict: measure before touching the riskiest file a
+    # 4th time. See `watchlist_refresh_complete`'s `deadline_while_budget_left`.
+    deadline_hit_ats: set[str] = set()
 
     def _flush_pending_embeds(pending: list[Job]) -> bool:
         """Batch-embed + upsert buffered jobs via the shared
@@ -1078,7 +1179,20 @@ def _refresh_watchlist(
                         continue  # already have it — no embed spent
                     if over_budget:
                         continue  # new job, but no budget to enrich/embed it — skip only the expensive path
+                    # Cheap, in-memory checks first; the fuzzy-dup check below
+                    # hits Weaviate, so it runs last (matches _run_ingestion's
+                    # ordering — a non-US or denylisted job shouldn't pay that
+                    # round trip).
                     if not is_us_job(job.country, job.location_raw, job.remote_mode, title=job.title):
+                        continue
+                    if _OBVIOUS_UNRELATED_TITLES.search(job.title or ""):
+                        skipped_denylist += 1
+                        continue
+                    if _is_fuzzy_duplicate(job, weaviate_store):
+                        # Same posting, different job_id hash (title/company
+                        # phrased differently by this source) — don't spend
+                        # an embed re-indexing what's already searchable.
+                        skipped_fuzzy += 1
                         continue
                     _apply_deterministic_eligibility(job)
                     prepped.append(job)
@@ -1185,11 +1299,20 @@ def _refresh_watchlist(
         # log line and no cache clear is the exact silent-failure class this
         # project already hit once.
         scoring_cache.clear()
+        # Round 9 S2-T1 council instrument: this is the one number that decides
+        # whether Sprint 2 (overlapping enrich+embed across sources) is worth
+        # building at all. If `deadline_while_budget_left` is ever True, the
+        # wall-clock deadline cut a fetch short while embed quota sat unspent —
+        # real evidence for Sprint 2. If it's never True across real usage,
+        # this fixed-budget single-user pipeline has no overlap problem to fix.
+        deadline_while_budget_left = bool(deadline_hit_ats) and embeds_used < budget
         log.info(
             "watchlist_refresh_complete status=%s companies_refreshed=%s/%s new_jobs=%s "
-            "embeds_used=%s budget=%s stopped_early=%s closed_jobs=%s",
+            "embeds_used=%s budget=%s stopped_early=%s closed_jobs=%s skipped_fuzzy_dup=%s "
+            "skipped_denylist=%s deadline_while_budget_left=%s deadline_hit_ats=%s",
             run_status, len(refreshed), len(companies), new_jobs, embeds_used, budget,
-            stopped_early, closed_jobs,
+            stopped_early, closed_jobs, skipped_fuzzy, skipped_denylist,
+            deadline_while_budget_left, sorted(deadline_hit_ats),
         )
 
     # Best-effort self-heal of stuck enrichment — not in the finally above:

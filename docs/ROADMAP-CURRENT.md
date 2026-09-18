@@ -211,6 +211,53 @@ Sprint 1's review to be self-performed) cleared mid-round.
   (Sprint 2 carried the same defaults forward, didn't introduce them); not fixed this round — flag it as
   a required field in that endpoint's validation, or surface "guessed URL" in the response.
 
+## Round 9 (embed-budget waste reduction, ingestion instrumentation, live progress UI) — 2026-09-12
+
+Planned with `/wayfinder` (`docs/ROUND9-PLAN.md`), per the user's own explicit sequencing call:
+ship the assistant's own recommendations from a Round-8-era `/llm-council` first (Tranche A),
+defer the user's originally-suggested items (more sources, a paid embedding tier, a personalized
+re-ranker, real push notifications) to Round 10 once Tranche A produces real usage data (Tranche B).
+Reviewed with `/multi-lens-review` per sprint (Sprint 2's design question went to `/llm-council`
+instead, since it was a genuine judgment fork, not mechanical execution) plus a final whole-diff
+`/multi-lens-review` pass (the two core lenses not yet run this round, plus a standards check).
+
+| Sprint | Item | Status |
+|--------|------|--------|
+| 1 · Embed-Budget-And-Pre-Filter-Waste-Reduction | `embed_daily_budget` 500 → 900 (a deliberate 10% buffer under the real 1,000/day Gemini free-tier ceiling, not the full ceiling). New `WeaviateStore.find_by_company` + `_is_fuzzy_duplicate` catch cross-source reposts phrased differently (`compute_job_id` only catches an exact normalized match) BEFORE the embed call, in both `_run_ingestion` and `_refresh_watchlist`. New unconditional `_OBVIOUS_UNRELATED_TITLES` denylist (nursing/clinical/etc titles) for the no-profile ingestion path. Review (bug-hunt, fixes-needed) found and fixed 6 real issues: a fuzzy threshold safe for display-dedup (false positive = cosmetic) but unsafe for suppression (false positive = data loss) — "Senior Data Engineer" was colliding with "Senior Data Engineer II" — fixed with a separate, stricter suppression threshold; `find_by_company` matching CLOSED jobs, so a reopened role could be permanently suppressed — fixed with an `is_active` filter; a silently-swallowed exception; an unreachable profile carve-out; an ordering inconsistency between the two entry points; missing test coverage on the watchlist-refresh path. | ✅ done |
+| 2 · Ingestion-Pipeline-Cross-Source-Overlap | `/llm-council` (5 advisors) on whether/how to overlap enrich+embed across sources (currently serialized on the main thread despite fetch being parallel) — unanimous: **don't build it yet**. No telemetry proves the wall-clock deadline ever actually cuts a fetch short while embed budget sits unspent; all three sketched designs add real concurrency-correctness surface (thread-safe counters, budget-check races, priority-inversion risk) to the riskiest, most-hardened file in the repo, to fix a problem inferred from reading code, not measurement. Built the instrument instead of the fix: `_refresh_watchlist` now logs `deadline_while_budget_left` — True only when a per-ATS wall-clock deadline truncation happened AND embed budget was still unspent at run end. Implementation (S2-T2/T3/review) deferred, not cancelled — revisit once real usage shows the signal, or drop it if it never fires. | ⏭️ instrumented, not built |
+| 3 · Live-Ingestion-Progress-And-New-Jobs-Banner | Desktop sidebar's "Searching sources…" spinner replaced by `IngestProgressList`: a live per-source list (`/api/sources/status`, polled at 2s during a run) with new `count_skipped_fuzzy`/`count_skipped_denylist` columns threaded through `RunLog`/DuckDB so it shows "N new, M filtered" per source, not just a bare count. New `GET /api/jobs/count-since` (reusing the existing `_count_matches` the saved-search "new for me" badge already used) powers a "N new jobs — Show" banner on the Discover view, polled every 45s, never auto-swapping the list. Review found and fixed a real bug: `IngestProgressList` showed a source's STALE previous-run status during the current run, because the DB row was only written once an adapter's fetch finished, not when the run began — fixed by pre-creating every adapter's 'running' row before dispatch. Also fixed: 2 missing `aria-live` regions, a focus-loss bug when the banner's own click unmounts it, and a stale code comment. | ✅ done |
+| F · Whole-effort final round | `scripts/check.sh` green (654 tests). Final `/multi-lens-review` (updates/upgrades, optimization — not yet run this round) + a `CONTRIBUTING.md` standards pass, against the full diff. **Found and fixed a real, serious pre-existing bug this round's own polling made much worse**: `_count_matches` — used by BOTH the new count-since banner (45s poll) and the pre-existing saved-search "new for me" badge — ran a full hybrid search including a real Gemini `embed_query` call whenever a keyword filter was active, just to read `.total`. Left open with an active search term, that's ~1,900 embeds/day on its own — nearly this round's entire protected budget. Fixed with a new `execute_search(count_only=True)` fast path (aggregate-only, no embed/hybrid/facets) that both callers now use. Also fixed: `_is_fuzzy_duplicate` had reimplemented `query_service`'s capped-title-compare logic verbatim while importing a private constant from the query layer (backwards dependency direction) — extracted to `normalize.titles_fuzzy_match`, shared by both, each keeping its own threshold. A hand-rolled query-string concatenation in the new `useNewJobsCount` hook, and a truncate-without-a-reveal a11y/standards issue, both fixed. One real finding tracked rather than fixed inline (too large for this round): `/api/jobs` and `/api/jobs/count-since` each hand-declare an overlapping, independently-maintained subset of filter query params with no shared type. | ✅ done |
+
+### Round 9 notes
+- **The real lesson of this round**: the most expensive bug found wasn't in the new code's own logic
+  — it was a pre-existing cost (`_count_matches` always embedding) that a NEW caller (a 45s poll)
+  turned from "occasional, saved-search-count-scoped" into "continuous, tab-stays-open-scoped." A
+  final whole-diff optimization pass caught it; neither sprint-scoped review would have, since the
+  pre-existing half of the bug wasn't in either sprint's own diff.
+- **Genuinely deferred, not abandoned**: Sprint 2's overlap fix needs real multi-day usage data
+  (`deadline_while_budget_left` in the logs) that one work session cannot manufacture. Round 10
+  should check that signal FIRST, before touching `ingestion_service.py` a fifth time this project.
+- **Tracked for Round 10, not fixed this round**: a shared typed filter-params object for
+  `/api/jobs`/`/api/jobs/count-since` (currently two independently hand-maintained, overlapping
+  query-param lists with no shared type — a renamed/typo'd filter fails silently on one endpoint).
+
+### Round 10 scope (Tranche B — deferred from Round 9 by explicit user sequencing)
+- **More job sources** — not yet scoped to specific names/order; do this only after Sprint 1's
+  fuzzy-dedup + denylist counters (`count_skipped_fuzzy`/`count_skipped_denylist`, now visible in
+  `/api/sources/status` and the live ingest list) have a real week of data showing how much of the
+  budget per-source waste actually was, so adding sources doesn't just dilute the same fixed budget
+  further with no baseline to compare against.
+- **Paid Gemini tier evaluation** — explicitly NOT decidable without real post-Sprint-1 usage data
+  (or as the user's own deliberate portfolio-investment call, independent of usage data). Check
+  whether the raised 900/day budget is now consistently exhausted before deciding.
+- **Personalized re-ranker** (the Expansionist council advisor's proposed bigger differentiator) —
+  score jobs against the user's own résumé/skills vector, not just query similarity. Real, weeks-not-
+  days scope; sits on top of a funnel Sprint 1 already stopped wasting embeds on junk in.
+- **Real push notifications** — still no case; the in-app badge + Sprint 3's banner cover this until
+  there's actual evidence a closed tab costs a job.
+- **Carried over from Round 9's own final review**: the shared typed filter-params object (see notes
+  above), and Sprint 2's un-deferral if `deadline_while_budget_left` shows real signal by then.
+
 ## Key requirements (confirmed 2026-07-13)
 - **REQUIRED**: `DEEPSEEK_API_KEY` (all LLM tasks) + `GOOGLE_API_KEY` (embeddings — no DeepSeek
   fallback exists; the vector index is dimension-locked to Gemini).
@@ -222,18 +269,9 @@ Sprint 1's review to be self-performed) cleared mid-round.
   more sources (Handshake/BuiltIn/Wellfound); semantic-score caching if For You latency regresses;
   raise the 200-recommendation ceiling via precomputed feeds; entry drag-reorder in structured
   editors; PR to github.com/sciencephalonai/jobscout when owner says go (never via assistant).
-- **Multi-lens review (Round 5) found 2 real issues needing actual design work, not a quick fix —
-  tracked here, not fixed inline:**
-  1. **Budget early-stop regressed by parallelization**: `ingestion_service._fetch_ats` now does
-     `list(adapter.search(...))` inside the parallel worker, fully draining each adapter's generator
-     (one HTTP call per watchlisted company) before any embed-budget check runs. The old sequential
-     loop broke out of `adapter.search()` the instant the budget was hit, curtailing network I/O too
-     — now a refresh with a near-exhausted budget still always fully fetches every enabled company
-     across every ATS type. Needs a real fix (e.g. checking budget before submitting each remaining
-     company/ATS batch to the pool, not just after materializing results), not a one-line patch.
-  2. **Batch-embed failure blast radius**: `embed_jobs_batch`'s new batching (20 jobs/call) means a
-     non-quota embed failure now fails the WHOLE batch (`count_failed += len(pending); pending.clear()`)
-     — one bad job description silently drops up to 19 good jobs with it, vs. the old per-job
-     `embed_job` loop which isolated failures to the one bad job. Needs either a per-job retry-on-
-     batch-failure fallback, or at minimum logging which job IDs were in the dropped batch (currently
-     just a generic count in the warning).
+- ~~Multi-lens review (Round 5) found 2 real issues~~ — **both resolved by later rounds, confirmed
+  2026-09-18**: (1) budget early-stop during parallel fetch — `_fetch_ats`'s drain loop now breaks
+  mid-iteration on `embeds_used >= budget or len(raws) >= raw_cap or time.monotonic() > deadline`
+  (`ingestion_service.py`), not after fully materializing a list; (2) batch-embed blast radius —
+  Round 6/8's `_embed_and_upsert` + per-job fallback isolates one bad job to itself
+  (`test_batch_embed_failure_falls_back_to_per_job`). Removed from backlog.

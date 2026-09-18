@@ -13,9 +13,19 @@ import pytest
 
 import jobscout.embed as embed_mod
 import jobscout.services.ingestion_service as ing
+from jobscout.config import settings
 from jobscout.embed import EmbeddingQuotaError
 from jobscout.models import Company, UserProfile
 from jobscout.relational import DuckDBRelationalStore
+
+
+def test_embed_daily_budget_stays_under_the_real_gemini_ceiling():
+    """Round 9 S1-T1: raised from 500 (half the real 1,000/day free-tier
+    ceiling, chosen arbitrarily) to 900 (a deliberate 10% buffer). This is a
+    tripwire, not a behavior test — if someone bumps it further, make sure
+    it's a decision, not an accident that exceeds the real external limit."""
+    assert settings.embed_daily_budget == 900
+    assert settings.embed_daily_budget < 1000, "must stay under the real Gemini free-tier ceiling"
 
 
 class _RecordingStore:
@@ -26,6 +36,9 @@ class _RecordingStore:
 
     def get_by_id(self, _jid):  # noqa: ANN001
         return None
+
+    def find_by_company(self, _company, limit=50):  # noqa: ANN001
+        return []
 
     def upsert(self, job, vector=None) -> None:  # noqa: ANN001
         self.upserts.append(job.job_id)
@@ -73,6 +86,9 @@ def test_already_indexed_jobs_are_skipped_no_embed(monkeypatch):
             return Job(job_id=jid, source="greenhouse", title="x",
                        url="http://x", company="Acme", enrichment_status="done")
 
+        def find_by_company(self, _company, limit=50):  # noqa: ANN001
+            return []
+
         def upsert(self, job, vector=None):  # noqa: ANN001
             self.upserts.append(job.job_id)
 
@@ -86,6 +102,74 @@ def test_already_indexed_jobs_are_skipped_no_embed(monkeypatch):
     try:
         ing._run_ingestion(["data"], None, 10, store, rel)  # must NOT raise
         assert store.upserts == []   # nothing re-embedded / re-upserted
+    finally:
+        rel.close()
+
+
+def test_cross_source_repost_is_not_re_embedded(monkeypatch):
+    """Round 9 S1-T3/S1-T4: same company + a fuzzy-similar title, but a fresh
+    job_id (this source phrased the title slightly differently) — must be
+    skipped, not re-embedded, since the posting is already searchable under
+    its existing job_id."""
+    from jobscout.models import Job
+
+    class _FuzzyMatchStore:
+        """get_by_id → None (fresh job_id) but find_by_company returns an
+        already-indexed job with a near-identical title for the same company."""
+
+        def __init__(self):
+            self.upserts = []
+
+        def get_by_id(self, _jid):
+            return None
+
+        def find_by_company(self, _company, limit=50):
+            return [Job(job_id="existing", source="lever", title="Data Engineer 0",
+                        url="http://other-source/0", company="Acme")]
+
+        def upsert(self, job, vector=None):
+            self.upserts.append(job.job_id)
+
+    def trip_wire(*a, **k):
+        raise AssertionError("embed_jobs_batch called for a cross-source repost!")
+
+    monkeypatch.setattr(ing, "embed_jobs_batch", trip_wire)
+    _setup(monkeypatch, _FakeAdapter(1))  # yields "Data Engineer 0" @ "Acme"
+    store = _FuzzyMatchStore()
+    rel = DuckDBRelationalStore(":memory:")
+    try:
+        ing._run_ingestion(["data"], None, 10, store, rel)  # must NOT raise
+        assert store.upserts == []
+    finally:
+        rel.close()
+
+
+def test_denylisted_occupation_is_not_embedded(monkeypatch):
+    """Round 9 S1-T3/S1-T4: an obviously-unrelated occupation (nursing, in
+    this case) must be filtered before the embed call, unconditionally —
+    no profile is required to know a data/tech job board has no business
+    embedding it."""
+
+    class _DenylistAdapter:
+        name = "greenhouse"
+
+        def search(self, keywords, location, results_wanted, since, http):
+            yield {
+                "title": "Registered Nurse", "company": "Acme Health",
+                "url": "http://x/0", "location": "New York, NY",
+                "country": "us", "source_job_id": "0",
+            }
+
+    def trip_wire(*a, **k):
+        raise AssertionError("embed_jobs_batch called for a denylisted title!")
+
+    monkeypatch.setattr(ing, "embed_jobs_batch", trip_wire)
+    _setup(monkeypatch, _DenylistAdapter())
+    store = _RecordingStore()
+    rel = DuckDBRelationalStore(":memory:")
+    try:
+        ing._run_ingestion(["nurse"], None, 10, store, rel)  # must NOT raise
+        assert store.upserts == []
     finally:
         rel.close()
 
@@ -264,6 +348,182 @@ def test_refresh_watchlist_stops_on_quota_without_crashing(monkeypatch):
         rel.close()
 
 
+def test_refresh_watchlist_skips_cross_source_repost(monkeypatch):
+    """Round 9 S1-T4: the fuzzy-dup check applies to _refresh_watchlist too,
+    not just _run_ingestion."""
+    from jobscout.models import Job
+
+    class _FuzzyMatchStore:
+        def __init__(self):
+            self.upserts = []
+
+        def get_by_id(self, _jid):
+            return None
+
+        def find_by_company(self, _company, limit=50):
+            return [Job(job_id="existing", source="lever", title="Data Engineer 0",
+                        url="http://other-source/0", company="Acme", is_active=True)]
+
+        def upsert(self, job, vector=None):
+            self.upserts.append(job.job_id)
+
+    def trip_wire(*a, **k):
+        raise AssertionError("embed_jobs_batch called for a cross-source repost!")
+
+    monkeypatch.setattr(ing, "embed_jobs_batch", trip_wire)
+    monkeypatch.setattr(ing, "extract_enrichment", lambda *a, **k: {})
+
+    class _NoopHttp:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(ing, "CompliantHttpClient", lambda *a, **k: _NoopHttp())
+    monkeypatch.setattr(ing, "_REFRESH_ADAPTER", {"greenhouse": lambda slugs: _FakeAdapter(1)})
+
+    store = _FuzzyMatchStore()
+    rel = DuckDBRelationalStore(":memory:")
+    rel.upsert_company(Company(ats="greenhouse", slug="acme", name="Acme", enabled=True))
+    try:
+        ing._refresh_watchlist(store, rel, 10, ["data"])  # must not raise
+        assert store.upserts == []
+    finally:
+        rel.close()
+
+
+def test_refresh_watchlist_skips_denylisted_occupation(monkeypatch):
+    """Round 9 S1-T4: the unconditional occupation denylist applies to
+    _refresh_watchlist too, not just _run_ingestion."""
+
+    class _DenylistAdapter:
+        def search(self, keywords, location, results_wanted, since, http):
+            yield {
+                "title": "Registered Nurse", "company": "Acme Health",
+                "url": "http://x/0", "location": "New York, NY",
+                "country": "us", "source_job_id": "0",
+            }
+
+    def trip_wire(*a, **k):
+        raise AssertionError("embed_jobs_batch called for a denylisted title!")
+
+    monkeypatch.setattr(ing, "embed_jobs_batch", trip_wire)
+    monkeypatch.setattr(ing, "extract_enrichment", lambda *a, **k: {})
+
+    class _NoopHttp:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(ing, "CompliantHttpClient", lambda *a, **k: _NoopHttp())
+    monkeypatch.setattr(ing, "_REFRESH_ADAPTER", {"greenhouse": lambda slugs: _DenylistAdapter()})
+
+    store = _RecordingStore()
+    rel = DuckDBRelationalStore(":memory:")
+    rel.upsert_company(Company(ats="greenhouse", slug="acme", name="Acme", enabled=True))
+    try:
+        ing._refresh_watchlist(store, rel, 10, ["nurse"])  # must not raise
+        assert store.upserts == []
+    finally:
+        rel.close()
+
+
+def test_fuzzy_dedup_does_not_collide_on_a_distinct_leveled_title(monkeypatch):
+    """Round 9 review fix: 'Senior Data Engineer' vs 'Senior Data Engineer II'
+    are DIFFERENT postings (ratio 0.93) — must not collide at the suppression
+    threshold (0.97), even though they'd group together in the display-only
+    dedup (whose looser 0.90 threshold is fine for a cosmetic UI merge)."""
+    from jobscout.models import Job
+
+    existing = Job(job_id="existing", source="lever", title="Senior Data Engineer",
+                    url="http://other-source/0", company="Acme", is_active=True)
+
+    class _SimilarButDistinctStore:
+        def find_by_company(self, _company, limit=50):
+            return [existing]
+
+    new_job = Job(job_id="new", source="greenhouse", title="Senior Data Engineer II",
+                  url="http://x/0", company="Acme")
+    assert ing._is_fuzzy_duplicate(new_job, _SimilarButDistinctStore()) is False
+
+
+def test_fuzzy_dedup_ignores_a_closed_existing_job(monkeypatch):
+    """Round 9 review fix: WeaviateStore.find_by_company only returns ACTIVE
+    jobs, so a company reopening a role it closed months ago is treated as a
+    new listing, not suppressed as a 'repost' of the stale closed one. This
+    test exercises WeaviateStore.find_by_company directly against a fake
+    Weaviate client (not through _is_fuzzy_duplicate, which only ever sees
+    what find_by_company returns)."""
+    from types import SimpleNamespace
+
+    import jobscout.store as store_mod
+
+    captured_filters = {}
+
+    class _FakeQuery:
+        def fetch_objects(self, filters, limit):
+            captured_filters["filters"] = filters
+            return SimpleNamespace(objects=[])
+
+    class _FakeCollectionObj:
+        query = _FakeQuery()
+
+    class _FakeCollections:
+        def get(self, _name):
+            return _FakeCollectionObj()
+
+    store = store_mod.WeaviateStore.__new__(store_mod.WeaviateStore)
+    store._client = SimpleNamespace(collections=_FakeCollections())
+    store._mirror = None
+
+    store.find_by_company("Acme")
+    # The filter must combine company AND is_active — not company alone —
+    # so a closed job for this company is never returned.
+    targets = {sub.target for sub in captured_filters["filters"].filters}
+    assert targets == {"company", "is_active"}
+
+
+def test_no_source_left_stuck_running_when_budget_stops_a_later_adapter(monkeypatch):
+    """Round 9 S3-review fix: every adapter's run row is pre-created 'running'
+    BEFORE its fetch dispatches (so the live progress list shows it
+    immediately, not a stale previous-run status) — but a run that never gets
+    to PROCESS an adapter (budget hit on an earlier one) must still close out
+    that adapter's row, or /api/sources/status shows it 'running' forever."""
+
+    class _NamedAdapter:
+        def __init__(self, name: str, n: int) -> None:
+            self.name = name
+            self._n = n
+
+        def search(self, keywords, location, results_wanted, since, http):  # noqa: ANN001
+            for i in range(self._n):
+                yield {
+                    "title": f"Data Engineer {i}", "company": "Acme",
+                    "url": f"http://x/{self.name}/{i}", "location": "New York, NY",
+                    "country": "us", "source_job_id": f"{self.name}-{i}",
+                }
+
+    adapters = [_NamedAdapter("greenhouse", 3), _NamedAdapter("lever", 3)]
+    monkeypatch.setattr(ing, "_load_sources_cfg", lambda: {"sources": {}})
+    monkeypatch.setattr(ing, "_build_adapters", lambda _cfg: adapters)
+    monkeypatch.setattr(ing, "_company_size_map", lambda _cfg: {})
+    monkeypatch.setattr(ing, "embed_jobs_batch", lambda jobs: [[0.0] * 8 for _ in jobs])
+    monkeypatch.setattr(ing.settings, "embed_daily_budget", 2)  # exhausted by ONE adapter's 3 jobs
+
+    class _NoopHttp:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(ing, "CompliantHttpClient", lambda *a, **k: _NoopHttp())
+    store = _RecordingStore()
+    rel = DuckDBRelationalStore(":memory:")
+    try:
+        ing._run_ingestion(["data"], None, 10, store, rel)
+        statuses = {s["source"]: s["last_run_status"] for s in rel.get_sources_status()}
+        assert set(statuses) == {"greenhouse", "lever"}
+        assert "running" not in statuses.values(), \
+            f"a source is stuck 'running' after the run ended: {statuses}"
+    finally:
+        rel.close()
+
+
 def test_run_stops_at_embed_budget(monkeypatch):
     calls = {"n": 0}
 
@@ -297,6 +557,9 @@ class _NewJobStore:
 
     def get_by_id(self, _jid):  # noqa: ANN001
         return None
+
+    def find_by_company(self, _company, limit=50):  # noqa: ANN001
+        return []
 
     def upsert(self, job, vector=None) -> None:  # noqa: ANN001
         self.upserts.append(job.job_id)
@@ -551,6 +814,54 @@ def test_refresh_completion_log_always_emitted(monkeypatch, caplog):
             ing._refresh_watchlist(_NewJobStore(), rel, 500, ["data"])
         assert any("watchlist_refresh_complete" in r.getMessage() for r in caplog.records), \
             "completion line must be emitted from the finally even on a crashed refresh"
+    finally:
+        rel.close()
+
+
+def test_refresh_flags_deadline_hit_while_budget_unspent(monkeypatch, caplog):
+    """Round 9 S2-T1 council instrument: if the per-ATS wall-clock deadline
+    cuts a fetch short WHILE embed budget is still unspent, the completion
+    log must say so — this is the evidence Sprint 2 (overlapping enrich+embed
+    across sources) would need before it's worth building at all."""
+    monkeypatch.setattr(ing, "_FETCH_ATS_DEADLINE_S", 0)  # deadline elapsed instantly
+
+    class _SlowAdapter:
+        name = "greenhouse"
+
+        def __init__(self, _slugs) -> None:
+            pass
+
+        def search(self, keywords, location, results_wanted, since, http):  # noqa: ANN001
+            # First raw is returned before the deadline check fires on the
+            # SECOND iteration (the loop always yields at least once before
+            # checking monotonic() > deadline).
+            yield {
+                "title": "Data Engineer", "company": "Acme", "url": "http://x/0",
+                "location": "New York, NY", "country": "us", "source_job_id": "0",
+            }
+            yield {
+                "title": "Data Engineer 2", "company": "Acme", "url": "http://x/1",
+                "location": "New York, NY", "country": "us", "source_job_id": "1",
+            }
+
+    monkeypatch.setattr(ing, "embed_jobs_batch", lambda jobs: [[0.0] * 8 for _ in jobs])
+    monkeypatch.setattr(ing, "extract_enrichment", lambda *a, **k: {})
+    monkeypatch.setattr(ing, "llm_is_configured", lambda: False)
+
+    class _NoopHttp:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(ing, "CompliantHttpClient", lambda *a, **k: _NoopHttp())
+    monkeypatch.setattr(ing, "_REFRESH_ADAPTER", {"greenhouse": _SlowAdapter})
+    rel = DuckDBRelationalStore(":memory:")
+    rel.upsert_company(Company(ats="greenhouse", slug="acme", name="Acme", enabled=True))
+    try:
+        with caplog.at_level("INFO"):
+            ing._refresh_watchlist(_NewJobStore(), rel, 900, ["data"])  # budget far from spent
+        complete_lines = [r.getMessage() for r in caplog.records if "watchlist_refresh_complete" in r.getMessage()]
+        assert complete_lines, "completion line must be emitted"
+        assert "deadline_while_budget_left=True" in complete_lines[-1]
     finally:
         rel.close()
 

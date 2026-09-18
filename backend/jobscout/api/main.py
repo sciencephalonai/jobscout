@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import re
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -171,6 +172,42 @@ def _safe_close(store: Any, name: str) -> None:
         log.warning("%s_close_failed", name, exc_info=True)
 
 
+def _sync_frontend_api_port() -> None:
+    """Keep `frontend/.env.local`'s `VITE_API_PORT` in sync with whatever
+    port THIS process is actually bound to — no matter how it was started.
+
+    Before this, only `scripts/run.sh` wrote that file, and it did so
+    BEFORE starting uvicorn (predictive, not observed). A bare
+    `uvicorn backend.jobscout.api.main:app --reload` (no `--port`, uvicorn's
+    own real default is 8000) never touched the file at all — so a stale
+    value left by an earlier `run.sh` run (which prefers 8001) silently
+    outlived it, and the next manual run mismatched with no error until the
+    UI's every `/api/*` call hit a dead proxy target. Parsing `sys.argv` for
+    an explicit `--port` (uvicorn's own CLI flag) and writing it EVERY
+    startup makes this self-correcting regardless of entrypoint: run.sh's
+    own `--port` flag round-trips harmlessly (same value, idempotent
+    overwrite); a bare `--reload` run now correctly declares 8000.
+
+    Best-effort — a write failure (repo checked out with no `frontend/`
+    dir, read-only filesystem) must never block startup.
+    """
+    try:
+        port = "8000"  # uvicorn's own default when --port is omitted
+        argv = sys.argv
+        for i, arg in enumerate(argv):
+            if arg == "--port" and i + 1 < len(argv):
+                port = argv[i + 1]
+                break
+            if arg.startswith("--port="):
+                port = arg.split("=", 1)[1]
+                break
+        env_path = Path("frontend/.env.local")  # CWD-relative, same convention
+        if env_path.parent.is_dir():            # as sources.yaml/relational_db_path
+            env_path.write_text(f"VITE_API_PORT={port}\n")
+    except Exception:
+        log.warning("frontend_api_port_sync_failed", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Open the Weaviate + DuckDB stores for the app's lifetime, then close them.
@@ -184,6 +221,7 @@ async def lifespan(app: FastAPI):
     opened before re-raising.
     """
     configure_logging()
+    _sync_frontend_api_port()
     weaviate_store = WeaviateStore()
     try:
         relational_store = make_relational_store()
@@ -925,6 +963,54 @@ async def jobs_by_state(
     return JobsResponse(
         jobs=jobs, total=len(jobs), page=1, page_size=len(jobs) or 1, verdicts=verdicts,
     )
+
+
+@app.get("/api/jobs/count-since", tags=["jobs"])
+async def count_jobs_since(
+    request: Request,
+    since: str = Query(..., description="ISO timestamp — count jobs ingested after this"),
+    q: str | None = Query(None),
+    remote: list[str] | None = Query(None),
+    visa: list[str] | None = Query(None),
+    exp: list[str] | None = Query(None),
+    source: list[str] | None = Query(None),
+    company_size: list[str] | None = Query(None),
+    employer_type: list[str] | None = Query(None),
+    cap_exempt: list[str] | None = Query(None),
+    security_clearance: list[str] | None = Query(None),
+    exclude_no_sponsorship: bool = Query(False),
+    h1b_sponsor: bool = Query(False),
+    everify: bool = Query(False),
+    date_range: str | None = Query(None),
+) -> dict[str, int]:
+    """Round 9 S3-T2: "N new jobs since you last loaded" for the browse view's
+    banner — no saved search required. Reuses the same `_count_matches` the
+    saved-search "new for me" badge already uses, just against a client-given
+    timestamp (when the current page was loaded) instead of a saved search's
+    `last_checked_at`. Same filter shape as `/api/jobs`, trimmed to what
+    `_count_matches`/`build_filters` actually consult.
+
+    Registered BEFORE `/api/jobs/{job_id}` below — FastAPI matches routes in
+    registration order, and a literal path segment after a path-param route
+    would otherwise be swallowed as `job_id="count-since"`.
+    """
+    try:
+        since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="since must be an ISO timestamp.") from exc
+    store: WeaviateStore = request.app.state.weaviate_store
+    filters = {
+        "q": q, "remote": remote, "visa": visa, "exp": exp, "source": source,
+        "company_size": company_size, "employer_type": employer_type,
+        "cap_exempt": cap_exempt, "security_clearance": security_clearance,
+        "exclude_no_sponsorship": exclude_no_sponsorship,
+        "h1b_sponsor": h1b_sponsor, "everify": everify, "date_range": date_range,
+    }
+    try:
+        count = _count_matches(store, filters, since_dt)
+    except Exception:  # noqa: BLE001 — best-effort, never fatal to the banner
+        count = 0
+    return {"count": count}
 
 
 @app.get("/api/jobs/{job_id}", response_model=Job, tags=["jobs"])

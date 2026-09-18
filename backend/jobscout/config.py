@@ -49,9 +49,18 @@ class Settings(BaseSettings):
     # paid tier / local embeddings remove the ceiling.
     scheduler_enabled: bool = False
     scheduler_hour: int = 6   # local hour to run the daily refresh when enabled
-    # Max embeddings spent per watchlist-refresh run. Keeps headroom under the
-    # Gemini free tier (1,000 embeds/day) so a single big board can't exhaust it.
-    embed_daily_budget: int = 500
+    # Max embeddings spent per watchlist-refresh run. Round 9: was 500 — HALF
+    # the real Gemini free-tier ceiling (1,000/day) — chosen as a round number,
+    # not derived from anything that actually needed that much headroom.
+    # Raised to 900: still leaves a 10% buffer under the hard external limit
+    # (protects the LAST batch of a run from an off-by-a-few 429 if usage
+    # estimates ever drift) without leaving free quota unused. The per-adapter
+    # protections that scale off this value (e.g. `raw_cap = max(budget*4, 200)`
+    # in ingestion_service.py) scale proportionally — nothing else to adjust.
+    # If two manual "Get latest jobs" runs land in the same day, the SECOND can
+    # still hit the real API's 429 — already handled cleanly (EmbeddingQuotaError
+    # stops that run, doesn't crash).
+    embed_daily_budget: int = 900
     # Parallel source-fetch workers for ingestion (1 = sequential legacy behavior).
     ingest_fetch_workers: int = 6
     # Parallel LLM enrichment workers per ingestion run. Enrichment (one

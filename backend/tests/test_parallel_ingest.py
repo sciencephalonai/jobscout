@@ -20,6 +20,9 @@ class _FakeStore:
     def get_by_id(self, job_id):
         return None
 
+    def find_by_company(self, company, limit=50):
+        return []
+
     def upsert(self, job, vector):
         self.saved.append(job)
 

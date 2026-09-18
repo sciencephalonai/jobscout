@@ -87,6 +87,34 @@ def normalize_title(title: str) -> str:
     return normalize_text(t)
 
 
+# Titles are unbounded (no max_length on Job.title) and come from scraped
+# sources this process doesn't control, so an adversarial or malformed source
+# posting a pathologically long title could make one fuzzy-compare pass
+# expensive (SequenceMatcher.ratio() is worst-case O(n*m)). Capping bounds the
+# cost regardless of what a source sends, without affecting any real title.
+TITLE_FUZZY_COMPARE_CAP = 200
+
+
+def titles_fuzzy_match(title_a: str, title_b: str, *, threshold: float) -> bool:
+    """True if two ALREADY-``normalize_title``-d titles are the same posting
+    for fuzzy-dedup purposes: exact after normalization, or close enough by
+    :class:`difflib.SequenceMatcher` ratio. Shared by the query-time "+N also
+    on" display dedup (a looser threshold — a false positive there only merges
+    a UI grouping) and the ingestion-time cross-source repost check (a much
+    stricter threshold — a false positive there means a real job is never
+    embedded at all); each caller supplies its own ``threshold`` for that
+    reason, but the comparison itself — including capping BOTH the equality
+    fast-path and the ratio() fallback (`==` on two full-length strings is
+    still O(len)) — lives in exactly one place so a correctness fix to it
+    never has to be applied twice.
+    """
+    from difflib import SequenceMatcher
+
+    a_capped = title_a[:TITLE_FUZZY_COMPARE_CAP]
+    b_capped = title_b[:TITLE_FUZZY_COMPARE_CAP]
+    return a_capped == b_capped or SequenceMatcher(None, a_capped, b_capped).ratio() >= threshold
+
+
 _CATEGORY_RULES: list[tuple[str, list[str]]] = [
     ("data_ml_ai", [
         "data scientist", "data science", "machine learning", "ml engineer",
