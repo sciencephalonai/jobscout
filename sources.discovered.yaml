@@ -87,6 +87,32 @@ sources:
       type: for_profit
     - token: zscaler
       type: for_profit
+    - token: barkleyokrp
+      type: for_profit
+    - token: gomotive
+      type: for_profit
+    - token: uasi
+      type: for_profit
+    - token: baselayer
+      type: for_profit
+    - token: kepora
+      type: for_profit
+    - token: lilasciences
+      type: for_profit
+    - token: newsbreak
+      type: for_profit
+    - token: perpay
+      type: for_profit
+    - token: samayaai
+      type: for_profit
+    - token: taxreliefadvocates
+      type: for_profit
+    - token: thebrattlegroup
+      type: for_profit
+    - token: thenuclearcompany
+      type: for_profit
+    - token: transmarketgroup
+      type: for_profit
   lever:
     companies:
     - token: finn
@@ -98,6 +124,16 @@ sources:
     - token: workwave
       type: for_profit
     - token: pointclickcare
+      type: for_profit
+    - token: field-ai
+      type: for_profit
+    - token: lyrahealth
+      type: for_profit
+    - token: mulliganfunding
+      type: for_profit
+    - token: plus-2
+      type: for_profit
+    - token: palantir
       type: for_profit
   ashby:
     companies:
@@ -150,6 +186,56 @@ sources:
     - token: revenuecat
       type: for_profit
     - token: bayesianhealth
+      type: for_profit
+    - token: clark
+      type: for_profit
+    - token: retell-ai
+      type: for_profit
+    - token: stradahq
+      type: for_profit
+    - token: color-health
+      type: for_profit
+    - token: deposco
+      type: for_profit
+    - token: benchling
+      type: for_profit
+    - token: Higharc
+      type: for_profit
+    - token: Jerry.ai
+      type: for_profit
+    - token: abridge
+      type: for_profit
+    - token: deeter-analytics
+      type: for_profit
+    - token: flowengineering
+      type: for_profit
+    - token: foundationhealthcareers
+      type: for_profit
+    - token: kustomer
+      type: for_profit
+    - token: lightfield
+      type: for_profit
+    - token: liquid-ai
+      type: for_profit
+    - token: maximor
+      type: for_profit
+    - token: pangramlabs
+      type: for_profit
+    - token: quantcast
+      type: for_profit
+    - token: rubie
+      type: for_profit
+    - token: rula
+      type: for_profit
+    - token: sentilink
+      type: for_profit
+    - token: solace
+      type: for_profit
+    - token: theprimary
+      type: for_profit
+    - token: trulioo
+      type: for_profit
+    - token: yotta
       type: for_profit
   rippling:
     companies:
@@ -282,3 +368,88 @@ sources:
       site: CoxHealth_External
       type: for_profit
       name: CoxHealth
+    - tenant: acs
+      region: wd5
+      site: ACSCareers
+      type: nonprofit
+      name: American Cancer Society
+    - tenant: blackrock
+      region: wd1
+      site: BlackRock_Professional
+      type: for_profit
+      name: BlackRock
+    - tenant: dealertire
+      region: wd5
+      site: DealerTireLLC-Careers
+      type: for_profit
+      name: Dealer Tire
+    - tenant: fox
+      region: wd1
+      site: Domestic
+      type: for_profit
+      name: Fox Corporation
+    - tenant: gartner
+      region: wd5
+      site: EXT
+      type: for_profit
+      name: Gartner
+    - tenant: gladstone
+      region: wd503
+      site: careers
+      type: nonprofit
+      name: Gladstone Institutes
+    - tenant: massgeneralbrigham
+      region: wd1
+      site: MGBExternal
+      type: for_profit
+      name: Mass General Brigham
+    - tenant: micron
+      region: wd1
+      site: External
+      type: for_profit
+      name: Micron Technology
+    - tenant: motorolasolutions
+      region: wd5
+      site: Careers
+      type: for_profit
+      name: Motorola Solutions
+    - tenant: rb
+      region: wd5
+      site: FRS
+      type: government
+      name: Federal Reserve Bank of Cleveland
+    - tenant: rbi
+      region: wd3
+      site: RBI_External_Career_Site
+      type: for_profit
+      name: Restaurant Brands International
+    - tenant: themutualgroup
+      region: wd108
+      site: TMG
+      type: for_profit
+      name: The Mutual Group
+    - tenant: unitytech
+      region: wd1
+      site: Unity
+      type: for_profit
+      name: Unity
+    - tenant: unum
+      region: wd1
+      site: External
+      type: for_profit
+      name: Unum
+    - tenant: upenn
+      region: wd1
+      site: PSOM
+      type: university
+      name: University of Pennsylvania
+    - tenant: warnerbros
+      region: wd5
+      site: global
+      type: for_profit
+      name: Warner Bros. Discovery
+    - tenant: wgu
+      region: wd5
+      site: External
+      type: university
+      name: Western Governors University
