@@ -1,9 +1,10 @@
 // Root app: routes + the Jobs page (Discover and the locked For You recommendation view).
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Routes, Route, Navigate, Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { BookmarkSimple, ClipboardText, MagicWand, Sparkle, UserCircle } from '@phosphor-icons/react'
 import type { JobFilters } from './types'
-import { useJobs, useSourcesStatus, useCompanies, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
+import { useJobs, useNewJobsCount, useSourcesStatus, useCompanies, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
 import { ProfileProvider, useActiveProfile } from './ProfileContext'
 import FilterBar from './components/FilterBar'
 import SearchBar from './components/SearchBar'
@@ -69,6 +70,16 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   const createSaved = useCreateSavedSearch()
   const deepTopN = useDeepMatchTopN()
   const lastSeen = useLastSeen(forYou ? activeProfileId : null)
+  // Round 9 S3-T2: "N new jobs" banner for Discover (For You already has its
+  // own "new since last visit" pill above, over the loaded page only — this
+  // one is a real backend count against every matching job, not just the
+  // ones already on screen). The cutoff is set once, on mount, and only
+  // moves forward when the banner is clicked — it deliberately does NOT
+  // reset on a filter change (kept simple: "new since this view loaded",
+  // not "new since this exact filter combination was last active").
+  const [bannerSince, setBannerSince] = useState(() => new Date().toISOString())
+  const queryClient = useQueryClient()
+  const resultsHeadingRef = useRef<HTMLHeadingElement>(null)
 
   // Apply a saved search handed off from the Saved tab (via localStorage), once.
   useEffect(() => {
@@ -126,6 +137,15 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   })
   const { data: sources } = useSourcesStatus()
   const { data: registryCompanies } = useCompanies({})
+  const { data: newSinceCount } = useNewJobsCount(effectiveFilters, bannerSince, !forYou && !missingProfile)
+  const showNewBanner = () => {
+    queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    setBannerSince(new Date().toISOString())
+    // a11y (Round 9 S3-review): the button just clicked unmounts once
+    // newSinceCount drops back toward 0 — move focus to the results heading
+    // instead of silently dropping it to <body>.
+    resultsHeadingRef.current?.focus()
+  }
 
   // A disabled query can still have cached data for its key. Mask it explicitly
   // so a previous profile or generic result can never appear in the required state.
@@ -268,14 +288,30 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
             onFilterChange={handleFilterChange}
             onClearFilters={handleClearFilters}
           />
-          {forYou && (newCount > 0 || showOnlyNew) && (
-            <button type="button" onClick={() => setShowOnlyNew((v) => !v)}
-              title="Roles added since you last opened For You"
-              className={`control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${showOnlyNew ? 'border-signal-300 bg-signal-600 text-white' : 'border-signal-200 bg-signal-50 text-signal-700 hover:bg-signal-100'}`}>
-              <Sparkle size={12} weight="fill" />
-              {showOnlyNew ? 'Showing new only — clear' : `${newCount} new since last visit`}
-            </button>
-          )}
+          {/* aria-live (Round 9 S3-review a11y fix): either banner mounts
+              asynchronously once a background poll resolves a nonzero count —
+              without this, a screen-reader user not already reading here has
+              no way to know new matches appeared. */}
+          <div aria-live="polite">
+            {forYou && (newCount > 0 || showOnlyNew) && (
+              <button type="button" onClick={() => setShowOnlyNew((v) => !v)}
+                title="Roles added since you last opened For You"
+                className={`control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${showOnlyNew ? 'border-signal-300 bg-signal-600 text-white' : 'border-signal-200 bg-signal-50 text-signal-700 hover:bg-signal-100'}`}>
+                <Sparkle size={12} weight="fill" />
+                {showOnlyNew ? 'Showing new only — clear' : `${newCount} new since last visit`}
+              </button>
+            )}
+            {/* Round 9 S3-T2: real backend count, not just what's on the loaded
+                page — never auto-swaps the list, click does the actual refetch. */}
+            {!forYou && !!newSinceCount && newSinceCount > 0 && (
+              <button type="button" onClick={showNewBanner}
+                title="New jobs matching your current filters"
+                className="control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border border-signal-200 bg-signal-50 px-2.5 py-1 text-[0.7rem] font-semibold text-signal-700 hover:bg-signal-100">
+                <Sparkle size={12} weight="fill" />
+                {newSinceCount} new job{newSinceCount === 1 ? '' : 's'} — Show
+              </button>
+            )}
+          </div>
         </div></>}
       </section>
 
@@ -351,6 +387,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
             lookbackWindow={data?.lookback_window}
             recommendationOnly={!!effectiveFilters.recommendation_only}
             recommendationRefreshing={!!data?.recommendation_refreshing}
+            headingRef={resultsHeadingRef}
           />
         </div>
 

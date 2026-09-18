@@ -2,15 +2,21 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Function form (not a plain object) so we can read env before building the
-// config. `scripts/run.sh` is the ONE place that decides the backend's port —
-// it dynamically picks a free one (preferring 8001, falling back to whatever
-// the OS hands out if that's taken) and writes it to `frontend/.env.local`
-// (gitignored, dev-machine-local) as `VITE_API_PORT`. This file just reads
-// that — it never hand-syncs a second copy of the port number again. That
-// hand-sync is exactly what broke local dev before: this file said `:8000`,
-// run.sh said `:8001`, and nobody noticed until the UI loaded with nothing
-// working behind it. Falls back to 8001 for a bare `npm run dev` without
-// run.sh (matches run.sh's own default when the port isn't busy).
+// config. `frontend/.env.local` (gitignored, dev-machine-local) is the ONE
+// place the backend's port is recorded as `VITE_API_PORT`; this file just
+// reads it — it never hand-syncs a second copy of the port number again.
+// That hand-sync is exactly what broke local dev before: this file said
+// `:8000`, the backend said `:8001`, and nobody noticed until the UI loaded
+// with nothing working behind it. Two things keep the file honest, so it
+// works no matter how the backend was started: `scripts/run.sh` dynamically
+// picks a free port (preferring 8001) and writes it BEFORE starting uvicorn;
+// `api/main.py`'s own lifespan (`_sync_frontend_api_port`) ALSO writes it on
+// every backend startup, from whatever port uvicorn actually bound to (its
+// own `--port` flag, or 8000 if that flag was never passed) — so even a bare
+// `uvicorn backend.jobscout.api.main:app --reload`, with no run.sh involved
+// at all, self-corrects a stale value instead of silently drifting from it.
+// Falls back to 8001 only when the file doesn't exist yet at all (a first
+// `npm run dev` before the backend has ever started once).
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   const apiPort = env.VITE_API_PORT || '8001'

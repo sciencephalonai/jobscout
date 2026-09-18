@@ -367,6 +367,8 @@ export interface SourceStatus {
   last_seen?: number | null
   last_filtered?: number | null
   last_closed?: number | null
+  last_skipped_fuzzy?: number | null
+  last_skipped_denylist?: number | null
   last_error: string | null
   total_ingested: number | null
 }

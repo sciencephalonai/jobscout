@@ -1,4 +1,5 @@
 // Scrollable job list with pagination, lookback-window tag, and refresh indicator for the recommendation feed.
+import type { RefObject } from 'react'
 import type { Job, Verdict } from '../types'
 import { CaretLeft, CaretRight, CircleNotch, MagnifyingGlass } from '@phosphor-icons/react'
 import JobCard from './JobCard'
@@ -18,6 +19,10 @@ interface JobListProps {
   lookbackWindow?: string | null
   recommendationOnly?: boolean
   recommendationRefreshing?: boolean
+  /** Round 9 S3-review a11y fix: lets a caller (the "N new jobs" banner) move
+   * focus here after an action unmounts the control the user just activated,
+   * instead of silently dropping focus to <body>. */
+  headingRef?: RefObject<HTMLHeadingElement>
 }
 
 // ---------------------------------------------------------------------------
@@ -107,12 +112,13 @@ export default function JobList({
   lookbackWindow,
   recommendationOnly = false,
   recommendationRefreshing = false,
+  headingRef,
 }: JobListProps) {
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       {/* Header */}
       <div className="flex h-11 flex-none items-center justify-between border-b border-slate-200 px-3.5">
-        <h2 className="flex min-w-0 items-center gap-2 text-[0.7rem] font-medium text-slate-500">
+        <h2 ref={headingRef} tabIndex={-1} className="flex min-w-0 items-center gap-2 text-[0.7rem] font-medium text-slate-500 outline-none">
           {isLoading ? (
             <span className="inline-block h-4 w-32 bg-slate-200 rounded animate-pulse" />
           ) : (

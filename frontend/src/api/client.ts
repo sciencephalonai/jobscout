@@ -106,6 +106,30 @@ export function useJobs(
 }
 
 /**
+ * Round 9 S3-T2: "N new jobs since you loaded this view" for the browse-view
+ * banner. `buildQueryString` also emits filter fields `/api/jobs/count-since`
+ * doesn't declare (page, sort, …) — FastAPI ignores query params a route
+ * doesn't declare, so passing the same filters object as `useJobs` is safe
+ * and keeps the two queries' filter shape from drifting apart.
+ */
+export function useNewJobsCount(filters: JobFilters, since: string | null, enabled = true) {
+  return useQuery<number, Error>({
+    queryKey: ['jobs', 'count-since', filters, since],
+    queryFn: async () => {
+      // URLSearchParams (not hand-rolled `?`/`&` concatenation) so this stays
+      // consistent with buildQueryString's own encoding — a leading '?' from
+      // buildQueryString's output is stripped automatically by the constructor.
+      const params = new URLSearchParams(buildQueryString(filters))
+      params.set('since', since!)
+      const res = await apiFetch<{ count: number }>(`/api/jobs/count-since?${params.toString()}`)
+      return res.count
+    },
+    enabled: enabled && !!since,
+    refetchInterval: 45_000,
+  })
+}
+
+/**
  * Fetch a single job by ID.
  */
 export function useJob(jobId: string | null) {
@@ -390,11 +414,13 @@ export function useDeepMatchTopN() {
 /**
  * Fetch the status of all configured sources.
  */
-export function useSourcesStatus() {
+export function useSourcesStatus(fast = false) {
   return useQuery<SourceStatus[], Error>({
     queryKey: ['sources', 'status'],
     queryFn: () => apiFetch<SourceStatus[]>('/api/sources/status'),
-    refetchInterval: 15_000, // poll every 15s while window is focused
+    // 15s normally; 2s while a manual refresh is in flight so the live
+    // per-source progress list (Round 9 S3-T1) actually looks live.
+    refetchInterval: fast ? 2_000 : 15_000,
   })
 }
 

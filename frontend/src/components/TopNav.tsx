@@ -36,6 +36,7 @@ import {
 import AddToWatchlistModal from './AddToWatchlistModal'
 import SettingsModal from './SettingsModal'
 import HelpModal from './HelpModal'
+import type { SourceStatus } from '../types'
 
 // The primary action does two different things depending on whether a profile is
 // active, and the label alone never made that obvious. Both variants are spelled
@@ -175,6 +176,38 @@ function AutomationPanel({ dark = true }: { dark?: boolean }) {
   )
 }
 
+// Round 9 S3-T1: while "Get latest jobs" is running, show what the backend
+// is already tracking per source (/api/sources/status, polled fast during a
+// run) instead of a bare "Searching sources…" spinner. `last_run_status`
+// reads "running" for a source still mid-fetch, so this list ticks live as
+// each source finishes.
+function IngestProgressList({ sources }: { sources: SourceStatus[] }) {
+  const active = [...sources]
+    .filter((source) => source.last_run_status === 'running' || source.last_run_status === 'done' || source.last_run_status === 'failed')
+    .sort((a, b) => (a.last_run_at && b.last_run_at ? b.last_run_at.localeCompare(a.last_run_at) : 0))
+    .slice(0, 8)
+  if (active.length === 0) return null
+  return (
+    <ul aria-live="polite" className="mt-1 space-y-0.5 rounded-lg bg-white/[0.04] px-2 py-1.5 text-[0.66rem]">
+      {active.map((source) => {
+        const skipped = (source.last_skipped_fuzzy ?? 0) + (source.last_skipped_denylist ?? 0)
+        const dotColor = source.last_run_status === 'running' ? 'bg-amber-400 animate-pulse'
+          : source.last_run_status === 'failed' ? 'bg-red-400' : 'bg-emerald-400'
+        return (
+          <li key={source.source} className="flex items-center justify-between gap-2 text-white/60">
+            <span title={source.source} className="flex items-center gap-1.5 truncate"><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />{source.source}</span>
+            <span className="shrink-0 tabular-nums text-white/40">
+              {source.last_run_status === 'running'
+                ? 'running…'
+                : `${source.last_ingested ?? 0} new${skipped ? `, ${skipped} filtered` : ''}`}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function Sidebar() {
   const { activeProfileId, setActiveProfileId } = useActiveProfile()
   const { data: profiles } = useProfiles()
@@ -182,7 +215,7 @@ function Sidebar() {
   const refreshCompanies = useRefreshCompanies()
   const queryClient = useQueryClient()
   const { data: stats } = useStats()
-  const { data: sourceStatus } = useSourcesStatus()
+  const { data: sourceStatus } = useSourcesStatus(ingest.isPending)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
@@ -233,7 +266,9 @@ function Sidebar() {
         <button type="button" onClick={getLatest} disabled={isBusy} title={active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic} className="control-focus flex h-9 w-full items-center justify-between rounded-lg bg-signal-600 px-3 text-xs font-semibold text-white hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-50">
           <span>{ingest.isPending ? 'Searching sources…' : active ? 'Find profile matches' : 'Get latest jobs'}</span><ArrowUpRight size={15} weight="bold" className="shrink-0" />
         </button>
-        <p className="px-2 pb-0.5 text-[0.66rem] leading-4 text-white/40">{active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic}</p>
+        {ingest.isPending && sourceStatus ? <IngestProgressList sources={sourceStatus} /> : (
+          <p className="px-2 pb-0.5 text-[0.66rem] leading-4 text-white/40">{active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic}</p>
+        )}
         <button type="button" onClick={refreshWatchlist} disabled={isBusy} title={WATCHLIST_HELP} className="control-focus flex h-9 w-full items-center justify-between rounded-lg border border-white/10 px-3 text-xs font-medium text-white/70 hover:bg-white/[0.055] hover:text-white disabled:opacity-50">
           <span>{refreshCompanies.isPending ? 'Refreshing…' : 'Refresh watchlist'}</span><ArrowClockwise size={15} />
         </button>
