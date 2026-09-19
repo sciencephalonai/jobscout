@@ -61,6 +61,25 @@ with a clear reason it's not yet buildable.
   probe (greenhouse/lever/ashby/rippling/smartrecruiters/workday), the same
   way `/api/companies/parse-url` already is — not just Workday.
 
+## Decisions so far (continued)
+
+- **[UX-latency, added 2026-09-19 by explicit user request, graduated
+  straight to a ticket — mechanical, root cause already diagnosed, no
+  grilling needed]:** two parallel research passes (industry-standard
+  patterns via web research; this codebase's actual bottlenecks via a
+  code audit) found the SAME dominant cost independently: `_fetch_facets`
+  (search.py) ran 8 sequential Weaviate aggregate round-trips on EVERY
+  `/api/jobs` call, regardless of corpus size or filter — bigger than the
+  embed-query cost (already debounced 500ms + `lru_cache`'d), bigger than
+  the "fetch 10k then sort in Python" no-`q` branch (cheap at this
+  corpus's actual ~1,290 jobs). Worse: `execute_search`/`_count_matches`
+  were being called SYNCHRONOUSLY inside `async def` route handlers with
+  no `run_in_threadpool` — the same blocking-call-in-async-handler bug
+  class Round 10 S1-review already found and fixed for `_probe_ats_slug`,
+  except on the app's hottest path (every job search), freezing the
+  entire single-worker backend for the full duration of every request.
+  See Sprint UX below for the fix.
+
 ## Not yet specified
 
 - Applied-jobs importer / auto-hide — needs grilling: what counts as "I
@@ -200,6 +219,67 @@ Round 8 unification fixed for a different pair of hand-duplicated functions.
   test is the real guard against a future field going missing from either
   endpoint's wiring, regardless of which internal pattern each uses.
   `scripts/check.sh` (666 passed) re-verified green after fixes.
+
+### Sprint UX — Job-search-latency reduction
+
+Goal: close the gap between "user loads the page / changes a filter" and
+"matching jobs actually visible" — by request, researched via two parallel
+background agents (industry-standard patterns; this codebase's real
+bottlenecks) before touching code, per the Decisions-so-far entry above.
+
+#### Ticket UX-T1 — Parallelize facet aggregation
+`wayfinder:task` · ✅ done
+- `search.py::_fetch_facets` ran 8 sequential `aggregate.over_all` calls
+  (one per facet property). Split into `_fetch_one_facet` + a
+  `ThreadPoolExecutor(max_workers=8)` so all 8 fire concurrently — I/O
+  bound (network), not CPU bound, so the GIL isn't the limiter. Wall-clock
+  cost drops from ~8 round-trips to ~1.
+
+#### Ticket UX-T2 — Stop blocking the event loop on every job search
+`wayfinder:task` · ✅ done
+- `execute_search` (via the `_search` closure in `list_jobs`),
+  `_count_matches` (in `count_jobs_since` and `list_saved_searches`) were
+  all called SYNCHRONOUSLY from `async def` handlers — the exact bug class
+  S1-review found for `_probe_ats_slug`, but on every single job search
+  instead of just adding a company. Fixed: `_search_off_loop` (async
+  wrapper via `run_in_threadpool`) replaces all 7 in-body call sites of
+  `_search(...)`; `count_jobs_since` and `list_saved_searches` route
+  `_count_matches` through `run_in_threadpool` too. `list_saved_searches`
+  also parallelized across N saved searches via `asyncio.gather` (was N
+  sequential blocking calls, now N concurrent ones — same win as UX-T1,
+  applied to a second endpoint that had the identical shape).
+
+#### Ticket UX-T3 — Wire up request cancellation
+`wayfinder:task` · ✅ done
+- `apiFetch`/`useJobs` never passed TanStack Query's own abort `signal`
+  through to `fetch` — a superseded request (two filter clicks in quick
+  succession) kept running to completion in the background anyway,
+  wasting backend work and risking a slow stale response landing after a
+  faster new one. Wired `signal` through; TanStack Query's automatic
+  per-query-key abort now actually cancels the underlying `fetch`.
+
+#### Ticket UX-T4 — Verify
+`wayfinder:task` · ✅ done · blocked-by: UX-T1, UX-T2, UX-T3
+- `ruff`/`mypy`/`scripts/check.sh` (666 passed) all green.
+- `tsc --noEmit` + `vite build` clean.
+- Live end-to-end timing against the running dev server was NOT done —
+  the dev server is the user's own foreground terminal process; querying
+  it risked interfering with that session the way an earlier broad
+  `pkill` nearly did this round. Correctness + the full automated gate
+  (this repo's own stated "one quality gate") are the verification signal
+  used instead. Not skipped by oversight — a deliberate call given that
+  constraint; note it here so it's visible, not silently substituted.
+
+**Not done, out of scope for this pass** (research flagged, judged
+lower-leverage or already-present): hover-prefetch on job cards for the
+detail pane (real, cheap, but a UI addition, not a fix to something
+broken — parked for a future round); debounce policy audit for
+non-text filters (research found checkbox/dropdown filters should fire
+immediately, NOT be debounced — confirmed this app already does that
+correctly, nothing to change); `staleTime`/query-key structuring
+(already correctly set: 30s staleTime in `main.tsx`, filter-object query
+keys in `useJobs` — both already match the researched best practice, no
+work needed).
 
 ### Sprint 3+ — Backlog graduation (fog, not yet tickets)
 

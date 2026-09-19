@@ -98,7 +98,16 @@ export function useJobs(
   const qs = buildQueryString(filters)
   return useQuery<JobsResponse, Error>({
     queryKey: ['jobs', filters],
-    queryFn: () => apiFetch<JobsResponse>(`/api/jobs${qs}`),
+    // Round 10 UX-latency fix: `signal` is TanStack Query's own abort
+    // signal for THIS query — it fires automatically when the query key
+    // changes again before the current fetch resolves (e.g. clicking two
+    // filter checkboxes in quick succession). Without wiring it through to
+    // `fetch`, the superseded request keeps running to completion in the
+    // background anyway — wasted backend work (each /api/jobs call is
+    // still 1-10 Weaviate round-trips) and a real (if rare) risk of a
+    // slow, stale response arriving AFTER a faster new one and clobbering
+    // it. `apiFetch` passes `signal` straight to the underlying `fetch`.
+    queryFn: ({ signal }) => apiFetch<JobsResponse>(`/api/jobs${qs}`, { signal }),
     enabled,
     placeholderData: keepPreviousData ? (prev) => prev : undefined,
     refetchInterval,

@@ -8,6 +8,7 @@ and a hybrid (BM25 + vector) query is assembled and executed.
 from __future__ import annotations
 
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from weaviate.classes.query import Filter, MetadataQuery
@@ -286,6 +287,32 @@ def build_filters(
 # Facet aggregation
 # ---------------------------------------------------------------------------
 
+_FACET_PROPS = (
+    "visa_sponsorship", "remote_mode", "source", "company_size_bucket",
+    "employer_type", "cap_exempt", "security_clearance", "category",
+)
+
+
+def _fetch_one_facet(
+    collection: Any, prop: str, filters: Any | None,
+) -> tuple[str, dict[str, int]]:
+    """One aggregate round-trip for a single facet property. Split out so
+    `_fetch_facets` can run all 8 concurrently (each is I/O-bound network
+    time, not CPU) instead of paying 8 sequential round-trips."""
+    try:
+        result = collection.aggregate.over_all(
+            filters=filters, group_by=prop, total_count=True,
+        )
+        return prop, {
+            str(group.grouped_by.value): group.total_count or 0
+            for group in (result.groups or [])
+            if group.grouped_by is not None
+        }
+    except Exception:
+        # Aggregation is best-effort; do not fail the whole request
+        return prop, {}
+
+
 def _fetch_facets(
     store: WeaviateStore,
     filters: Any | None,
@@ -297,30 +324,22 @@ def _fetch_facets(
 
     Weaviate's ``aggregate.over_all`` with ``group_by`` returns one bucket per
     distinct property value within the current filter set.
+
+    Round 10 UX-latency fix: this used to run its 8 aggregate calls
+    sequentially — one Weaviate round-trip per facet property, one after
+    another. That was the single dominant cost on every `/api/jobs`
+    request regardless of corpus size (confirmed via a codebase latency
+    audit): 8 network round-trips, paid on every filter click. Threaded
+    (I/O-bound, not CPU-bound — the GIL isn't the bottleneck here, network
+    latency is) so all 8 fire concurrently; wall-clock cost is now ~1 round
+    trip's worth instead of ~8.
     """
     collection = store._client.collections.get(COLLECTION_NAME)
-    facets: dict[str, dict[str, int]] = {}
-
-    for prop in (
-        "visa_sponsorship", "remote_mode", "source", "company_size_bucket",
-        "employer_type", "cap_exempt", "security_clearance", "category",
-    ):
-        try:
-            result = collection.aggregate.over_all(
-                filters=filters,
-                group_by=prop,
-                total_count=True,
-            )
-            facets[prop] = {
-                str(group.grouped_by.value): group.total_count or 0
-                for group in (result.groups or [])
-                if group.grouped_by is not None
-            }
-        except Exception:
-            # Aggregation is best-effort; do not fail the whole request
-            facets[prop] = {}
-
-    return facets
+    with ThreadPoolExecutor(max_workers=len(_FACET_PROPS)) as pool:
+        results = pool.map(
+            lambda prop: _fetch_one_facet(collection, prop, filters), _FACET_PROPS,
+        )
+        return dict(results)
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -724,6 +725,33 @@ async def list_jobs(
             include_facets=include_facets,
         )
 
+    async def _search_off_loop(
+        window: str | None,
+        *,
+        query_override: str | None = None,
+        sort_override: str | None = None,
+        page_override: int | None = None,
+        page_size_override: int | None = None,
+        include_facets: bool = True,
+    ) -> JobsResponse:
+        """Round 10 UX-latency fix: `_search`/`execute_search` is a blocking
+        Weaviate client call (up to 10 sequential network round-trips per
+        call — see `_fetch_facets`) that was being invoked directly inside
+        this `async def` handler, freezing the ENTIRE backend's single
+        event loop for the full duration of every job search — every other
+        concurrent request (ingest-progress polling, stats, another tab's
+        search) queued behind it. Same bug class Round 10 S1-review already
+        found and fixed for `_probe_ats_slug`; this is the far hotter path
+        (every `/api/jobs` call, not just adding a company). Routed through
+        `run_in_threadpool` so Weaviate I/O happens off the event loop.
+        """
+        return await run_in_threadpool(
+            _search, window,
+            query_override=query_override, sort_override=sort_override,
+            page_override=page_override, page_size_override=page_size_override,
+            include_facets=include_facets,
+        )
+
     profile: UserProfile | None = None
     profile_fp = ""
     excluded: set[str] = set()
@@ -757,7 +785,7 @@ async def list_jobs(
         used = ladder[0]
         for window in ladder:
             try:
-                candidates = _search(
+                candidates = await _search_off_loop(
                     window,
                     query_override=recommendation_query,
                     sort_override="relevance" if sort == "match" else sort,
@@ -770,7 +798,7 @@ async def list_jobs(
                     raise
                 log.warning("profile recommendation retrieval failed; using recent candidates", exc_info=True)
                 recommendation_query = None
-                candidates = _search(
+                candidates = await _search_off_loop(
                     window,
                     sort_override="relevance" if sort == "match" else sort,
                     page_override=1,
@@ -817,16 +845,16 @@ async def list_jobs(
     elif target_min and date_range is None:
         # Generic progressive search still widens on raw results because there
         # is no profile verdict to evaluate.
-        result = _search(PROGRESSIVE_LADDER[0])
+        result = await _search_off_loop(PROGRESSIVE_LADDER[0])
         used = PROGRESSIVE_LADDER[0]
         for window in PROGRESSIVE_LADDER[1:]:
             if result.total >= target_min:
                 break
-            result = _search(window)
+            result = await _search_off_loop(window)
             used = window
         result.lookback_window = used
     else:
-        result = _search(preset)
+        result = await _search_off_loop(preset)
         # Keep the UI's window tag alive when the user picks an explicit
         # window (the ladder paths set this; this path must too).
         result.lookback_window = preset
@@ -849,7 +877,7 @@ async def list_jobs(
                 _profile_search_query(profile) if personalized_only and not q else None
             )
             try:
-                candidates = _search(
+                candidates = await _search_off_loop(
                     candidate_window,
                     query_override=recommendation_query,
                     sort_override="relevance" if sort == "match" else sort,
@@ -861,7 +889,7 @@ async def list_jobs(
                 if recommendation_query is None:
                     raise
                 log.warning("profile recommendation retrieval failed; using recent candidates", exc_info=True)
-                candidates = _search(
+                candidates = await _search_off_loop(
                     candidate_window,
                     sort_override="relevance" if sort == "match" else sort,
                     page_override=1,
@@ -1059,7 +1087,10 @@ async def count_jobs_since(
         raise HTTPException(status_code=422, detail="since must be an ISO timestamp.") from exc
     store: WeaviateStore = request.app.state.weaviate_store
     try:
-        count = _count_matches(store, shared.model_dump(), since_dt)
+        # Round 10: off the event loop — same blocking-call-in-async-handler
+        # class as the /api/jobs fix above, just cheaper here since Round 9
+        # already made _count_matches use count_only=True (1 round-trip).
+        count = await run_in_threadpool(_count_matches, store, shared.model_dump(), since_dt)
     except Exception:  # noqa: BLE001 — best-effort, never fatal to the banner
         count = 0
     return {"count": count}
@@ -2904,14 +2935,21 @@ async def list_saved_searches(request: Request) -> list[dict[str, Any]]:
     the last time it was marked seen). Powers the pull→push "new for me" badges."""
     relational: RelationalStore = request.app.state.relational_store
     store: WeaviateStore = request.app.state.weaviate_store
-    out: list[dict[str, Any]] = []
-    for s in relational.list_saved_searches(current_user_id(request)):
+    searches = relational.list_saved_searches(current_user_id(request))
+
+    async def _new_count(s: SavedSearch) -> None:
+        # Round 10: off the event loop (same class as the /api/jobs fix) —
+        # this used to block on N sequential Weaviate calls, one per saved
+        # search, all on the single event loop.
         try:
-            s.new_count = _count_matches(store, s.filters, s.last_checked_at)
+            s.new_count = await run_in_threadpool(_count_matches, store, s.filters, s.last_checked_at)
         except Exception:  # noqa: BLE001 — count is best-effort, never fatal
             s.new_count = 0
-        out.append(s.model_dump())
-    return out
+
+    # Parallelized (not just off-loop): each search's count is independent,
+    # so N searches cost one round-trip's wall-clock time, not N.
+    await asyncio.gather(*(_new_count(s) for s in searches))
+    return [s.model_dump() for s in searches]
 
 
 @app.post("/api/saved-searches", response_model=SavedSearch, tags=["operations"])
