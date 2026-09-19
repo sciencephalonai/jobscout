@@ -62,6 +62,87 @@ def test_jobs_filters_and_match_sort_with_profile(client):
     assert "jobs" in r.json()
 
 
+def test_shared_job_filters_reach_both_jobs_and_count_since(client):
+    """Round 10 S2: /api/jobs and /api/jobs/count-since both build their
+    filters from ONE shared dependency (_countable_job_filters) instead of
+    two independently hand-declared param lists that could silently drift.
+    Verified via the actual OpenAPI schema (not a hand-picked few fields) —
+    every field CountableJobFilters declares must be a recognized query
+    param on BOTH endpoints."""
+    schema = main.app.openapi()
+    jobs_params = {p["name"] for p in schema["paths"]["/api/jobs"]["get"]["parameters"]}
+    count_params = {
+        p["name"] for p in schema["paths"]["/api/jobs/count-since"]["get"]["parameters"]
+    }
+    shared_fields = set(main.CountableJobFilters.model_fields.keys())
+    assert shared_fields, "the shared model must not be empty"
+    assert shared_fields <= jobs_params
+    assert shared_fields <= count_params
+
+
+def test_shared_job_filters_values_actually_flow_through(client, monkeypatch):
+    """Round 10 S2-review: the OpenAPI-schema test above only proves the
+    param NAMES are declared on both endpoints — it would still pass if a
+    value were silently dropped somewhere in the dependency chain (e.g.
+    `list_jobs`'s unpack-from-`shared` block forgets one). Prove the
+    VALUES reach each endpoint's real filter-building call, for every
+    shared field, not a hand-picked few."""
+    import jobscout.api.main as main
+
+    captured_jobs: dict = {}
+    monkeypatch.setattr(main, "build_filters", lambda **kw: captured_jobs.update(kw) or None)
+    captured_count: dict = {}
+    monkeypatch.setattr(
+        main, "_count_matches",
+        lambda store, filters, since: captured_count.update(filters) or 0,
+    )
+    # A truthy `q` with few results trips list_jobs's real, unrelated
+    # sparse-results auto-fetch (`if q and ... and result.total <
+    # AUTOFETCH_MIN_RESULTS`) — a genuine background ingestion task that
+    # hits real adapters; `_block_real_network` (conftest, autouse) makes
+    # each request fail, but the retry/backoff still burns real wall-clock
+    # time across every registered company. The conftest `client` fixture's
+    # `execute_search` stub only returns 2 fake jobs (below the threshold)
+    # — override it here to return enough that the guard's `total <
+    # AUTOFETCH_MIN_RESULTS` is false, so autofetch never fires. Simpler and
+    # safer than monkeypatching the autofetch functions themselves, which
+    # would skip their own `_autofetch_inflight` cleanup and leak dedup
+    # state into later tests.
+    from jobscout.models import JobsResponse
+
+    def fake_execute_search(**kw):
+        # q/alpha go straight to execute_search, never through build_filters —
+        # capture them here so the loop below can check every shared field
+        # via whichever call site actually receives it.
+        captured_jobs["q"] = kw.get("q")
+        captured_jobs["alpha"] = kw.get("alpha")
+        return JobsResponse(jobs=[], total=10, page=1, page_size=20, facets={})
+
+    monkeypatch.setattr(main, "execute_search", fake_execute_search)
+
+    probe = {
+        "q": "zzz-probe-zzz", "remote": ["remote"], "visa": ["yes"], "exp": ["entry"],
+        "source": ["greenhouse"], "company_size": ["1-50"], "employer_type": ["for_profit"],
+        "cap_exempt": ["yes"], "security_clearance": ["none"],
+        "exclude_no_sponsorship": True, "h1b_sponsor": True, "everify": True,
+        "date_range": "7d", "alpha": 0.9,
+    }
+    qs = "&".join(
+        f"{k}={v}" for k, values in probe.items()
+        for v in (values if isinstance(values, list) else [values])
+    )
+    client.get(f"/api/jobs?{qs}")
+    client.get(f"/api/jobs/count-since?since=2020-01-01T00:00:00Z&{qs}")
+
+    for field in main.CountableJobFilters.model_fields:
+        # q/alpha are captured via the execute_search mock above (they go
+        # straight there, never through build_filters); every other field
+        # is captured via the build_filters mock. Either way, captured_jobs
+        # ends up with all 14 by the time we check.
+        assert captured_jobs.get(field) == probe[field], f"{field} did not reach /api/jobs's filter-building"
+        assert captured_count.get(field) == probe[field], f"{field} did not reach /api/jobs/count-since's _count_matches"
+
+
 def test_sync_frontend_api_port_defaults_to_8000_bare(monkeypatch, tmp_path):
     """A bare `uvicorn ...:app --reload` (no --port) must write 8000 —
     uvicorn's own real default — not silently leave a stale value from an

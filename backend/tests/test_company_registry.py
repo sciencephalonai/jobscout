@@ -101,3 +101,139 @@ def test_post_companies_rejects_host_breaking_workday_region(store):
     })
     assert r.status_code == 422
     assert "host" in r.json()["detail"].lower()
+
+
+# --- Round 10 S1: the add-a-company trust boundary now live-probes before accepting ---
+
+def _client(store):
+    from fastapi.testclient import TestClient
+
+    import jobscout.api.main as main
+    main.app.state.relational_store = store
+    return TestClient(main.app)
+
+
+def test_post_companies_rejects_a_slug_with_no_live_jobs(store, monkeypatch):
+    """Round 8's finding, fixed properly: a syntactically-valid but made-up
+    slug/region/site must be rejected, not silently accepted with a 404
+    board nobody will ever notice."""
+    import jobscout.api.main as main
+    monkeypatch.setattr(main, "_probe_ats_slug",
+                         lambda **kw: {"valid": False, "error": "HTTP 404"})
+    r = _client(store).post("/api/companies", json={
+        "slug": "not-a-real-company", "ats": "greenhouse", "name": "Fake Co",
+    })
+    assert r.status_code == 422
+    assert "verify" in r.json()["detail"].lower()
+    assert store.get_company("greenhouse", "not-a-real-company") is None
+
+
+def test_post_companies_accepts_a_verified_slug(store, monkeypatch):
+    """Behavior-preservation: a real, live slug is still accepted normally."""
+    import jobscout.api.main as main
+    monkeypatch.setattr(main, "_probe_ats_slug",
+                         lambda **kw: {"valid": True, "job_count": 5, "sample_title": "x"})
+    r = _client(store).post("/api/companies", json={
+        "slug": "realco", "ats": "greenhouse", "name": "Real Co",
+    })
+    assert r.status_code == 200
+    assert store.get_company("greenhouse", "realco") is not None
+
+
+def test_post_companies_probe_runs_off_the_event_loop(store, monkeypatch):
+    """S1-review fix: a blocking `requests` call inside an `async def`
+    handler freezes the whole event loop for its duration unless routed
+    through `run_in_threadpool`. Prove it's actually offloaded — patch
+    `run_in_threadpool` itself and assert `_probe_ats_slug` is what gets
+    handed to it, not called directly on the loop."""
+    import jobscout.api.main as main
+
+    calls: list[tuple] = []
+
+    async def fake_run_in_threadpool(fn, *a, **kw):
+        calls.append((fn, kw))
+        return {"valid": True, "job_count": 1, "sample_title": "x"}
+
+    monkeypatch.setattr(main, "run_in_threadpool", fake_run_in_threadpool)
+    r = _client(store).post("/api/companies", json={
+        "slug": "realco2", "ats": "greenhouse", "name": "Real Co 2",
+    })
+    assert r.status_code == 200
+    assert len(calls) == 1
+    assert calls[0][0] is main._probe_ats_slug
+
+
+def test_post_companies_skips_probe_for_direct_apply_only(store, monkeypatch):
+    """A direct_apply_only company (FAANG/Oracle/etc.) is deliberately
+    unreachable by design — probing it would always fail, so it must not be
+    blocked on one."""
+    import jobscout.api.main as main
+
+    def trip_wire(**kw):
+        raise AssertionError("_probe_ats_slug called for a direct_apply_only company")
+
+    monkeypatch.setattr(main, "_probe_ats_slug", trip_wire)
+    r = _client(store).post("/api/companies", json={
+        "slug": "amazon", "ats": "none", "name": "Amazon", "direct_apply_only": True,
+    })
+    assert r.status_code == 200
+    assert store.get_company("none", "amazon") is not None
+
+
+def test_post_companies_skips_probe_for_unsupported_ats(store, monkeypatch):
+    """workable/recruitee have no live-probe support (same limitation
+    /api/companies/validate already documents) — must not block a
+    legitimate add for a gap in probe coverage."""
+    import jobscout.api.main as main
+
+    def trip_wire(**kw):
+        raise AssertionError("_probe_ats_slug called for an unsupported ATS")
+
+    monkeypatch.setattr(main, "_probe_ats_slug", trip_wire)
+    r = _client(store).post("/api/companies", json={
+        "slug": "someco", "ats": "workable", "name": "Some Co",
+    })
+    assert r.status_code == 200
+    assert store.get_company("workable", "someco") is not None
+
+
+def test_post_companies_skips_reprobe_on_metadata_only_update(store, monkeypatch):
+    """S1-review fix: updating an already-registered company (e.g. flipping
+    `enabled`) must NOT re-probe when slug/region/site are unchanged — a
+    harmless edit shouldn't cost a network round-trip or newly fail on a
+    transient vendor outage that has nothing to do with the edit."""
+    import jobscout.api.main as main
+    store.upsert_company(Company(slug="realco", ats="greenhouse", name="Real Co", enabled=True))
+
+    def trip_wire(**kw):
+        raise AssertionError("_probe_ats_slug called for a metadata-only update")
+
+    monkeypatch.setattr(main, "_probe_ats_slug", trip_wire)
+    r = _client(store).post("/api/companies", json={
+        "slug": "realco", "ats": "greenhouse", "name": "Real Co", "enabled": False,
+    })
+    assert r.status_code == 200
+    assert r.json()["already_existed"] is True
+    assert store.get_company("greenhouse", "realco").enabled is False
+
+
+def test_post_companies_reprobes_when_region_or_site_actually_changes(store, monkeypatch):
+    """A real correction to region/site on an existing Workday company must
+    still be verified — this is exactly the case the original Round 8
+    finding was about."""
+    import jobscout.api.main as main
+    store.upsert_company(Company(slug="citi", ats="workday", name="Citi",
+                                 region="wd1", site="External"))
+    calls = {"n": 0}
+
+    def counting_probe(**kw):
+        calls["n"] += 1
+        return {"valid": False, "error": "HTTP 404"}
+
+    monkeypatch.setattr(main, "_probe_ats_slug", counting_probe)
+    r = _client(store).post("/api/companies", json={
+        "slug": "citi", "ats": "workday", "name": "Citi",
+        "region": "wd5", "site": "CitiCareers",
+    })
+    assert r.status_code == 422
+    assert calls["n"] == 1

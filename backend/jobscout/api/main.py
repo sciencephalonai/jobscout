@@ -18,6 +18,7 @@ from dotenv import set_key
 from fastapi import (
     BackgroundTasks,
     Body,
+    Depends,
     FastAPI,
     File,
     Form,
@@ -29,6 +30,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
 
 from jobscout import security as security_guards
 from jobscout.api.admin import router as admin_router
@@ -484,39 +486,99 @@ async def health(request: Request) -> dict[str, Any]:
     }
 
 
-@app.get("/api/jobs", response_model=JobsResponse, tags=["jobs"])
-async def list_jobs(
-    request: Request,
+class CountableJobFilters(BaseModel):
+    """Query params shared by ``/api/jobs`` and ``/api/jobs/count-since`` —
+    exactly the subset ``build_filters``/``_count_matches`` (query_service.py)
+    actually consult. Round 10 S2: these used to be two independently
+    hand-declared parameter lists (one here on `list_jobs`, one on
+    `count_jobs_since`) that could silently drift — a filter renamed or
+    added to one endpoint's declaration doesn't reach the other unless
+    someone remembers to update both by hand.
+
+    Built by the ``_countable_job_filters`` dependency function below (NOT
+    FastAPI's ``Annotated[Model, Query()]`` query-parameter-model shortcut —
+    that feature silently fails to expand the model into individual query
+    params when the module has ``from __future__ import annotations``
+    (confirmed by isolated repro; this whole file relies on that import for
+    its `X | None` syntax, so the shortcut isn't usable here). The older,
+    always-correct pattern — one dependency FUNCTION with individual
+    ``Query(...)`` params that builds and returns this model — gets the same
+    single-declaration guarantee without the postponed-annotations pitfall.
+
+    Field names match `_count_matches`'s expected filter-dict keys 1:1 on
+    purpose — ``model_dump()`` IS that dict, no re-mapping needed.
+    """
+
+    q: str | None = None
+    remote: list[str] | None = None
+    visa: list[str] | None = None
+    exp: list[str] | None = None
+    source: list[str] | None = None
+    company_size: list[str] | None = None
+    employer_type: list[str] | None = None
+    cap_exempt: list[str] | None = None
+    security_clearance: list[str] | None = None
+    exclude_no_sponsorship: bool = False
+    h1b_sponsor: bool = False
+    everify: bool = False
+    date_range: str | None = None
+    alpha: float = 0.5
+
+
+def _countable_job_filters(
     q: str | None = Query(None, description="Full-text / semantic search query"),
-    location: str | None = Query(None),
     remote: list[str] | None = Query(None, description="repeatable: remote|onsite|hybrid"),
     visa: list[str] | None = Query(None, description="repeatable: yes|no|unclear|not_mentioned"),
     exp: list[str] | None = Query(None, description="repeatable experience band: entry|mid|senior|lead"),
-    date_range: str | None = Query(
-        None, description="6h|12h|18h|24h|7d|14d|21d|1m|custom"
-    ),
-    date_from: str | None = Query(
-        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
-    ),
-    date_to: str | None = Query(
-        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
-    ),
     source: list[str] | None = Query(None, description="repeatable source name"),
-    company: list[str] | None = Query(
-        None, description="repeatable employer display name (exact per job.company) — "
-        "filter to one or more specific companies, from For You/Discover/any view"
-    ),
     company_size: list[str] | None = Query(
         None, description="repeatable size bucket: 1-50|51-200|201-500|501-1000|1001-5000|5000+"
     ),
     employer_type: list[str] | None = Query(
         None, description="repeatable: university|hospital|nonprofit|government|for_profit|unclear"
     ),
-    cap_exempt: list[str] | None = Query(
-        None, description="repeatable: yes|likely|no|unknown"
-    ),
+    cap_exempt: list[str] | None = Query(None, description="repeatable: yes|likely|no|unknown"),
     security_clearance: list[str] | None = Query(
         None, description="repeatable: required|preferred|none|unclear"
+    ),
+    exclude_no_sponsorship: bool = Query(
+        False,
+        description="Hide explicit no-sponsorship + citizenship-required roles (keeps the "
+        "~96% that say nothing about visa). The sensible default for visa-needing users.",
+    ),
+    h1b_sponsor: bool = Query(
+        False, description="Only companies in the public DoL H-1B filer list (proven sponsors)"
+    ),
+    everify: bool = Query(
+        False, description="Only known E-Verify employers (required for the STEM OPT extension)"
+    ),
+    date_range: str | None = Query(None, description="6h|12h|18h|24h|7d|14d|21d|1m|custom"),
+    alpha: float = Query(0.5, ge=0.0, le=1.0, description="Hybrid blend: 0=keyword, 1=vector"),
+) -> CountableJobFilters:
+    """The ONE place these query params are declared — see
+    `CountableJobFilters`'s docstring for why."""
+    return CountableJobFilters(
+        q=q, remote=remote, visa=visa, exp=exp, source=source,
+        company_size=company_size, employer_type=employer_type, cap_exempt=cap_exempt,
+        security_clearance=security_clearance, exclude_no_sponsorship=exclude_no_sponsorship,
+        h1b_sponsor=h1b_sponsor, everify=everify, date_range=date_range, alpha=alpha,
+    )
+
+
+@app.get("/api/jobs", response_model=JobsResponse, tags=["jobs"])
+async def list_jobs(
+    request: Request,
+    shared: CountableJobFilters = Depends(_countable_job_filters),
+    location: str | None = Query(None),
+    date_from: str | None = Query(
+        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
+    ),
+    date_to: str | None = Query(
+        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
+    ),
+    company: list[str] | None = Query(
+        None, description="repeatable employer display name (exact per job.company) — "
+        "filter to one or more specific companies, from For You/Discover/any view"
     ),
     category: list[str] | None = Query(
         None, description="repeatable: software_eng|data_ml_ai|devops_infra|security|product_mgmt|design_ux|management|other"
@@ -529,11 +591,6 @@ async def list_jobs(
     ),
     exclude_recruiter: bool = Query(
         False, description="Drop recruiter/aggregator postings (prefer direct employers)"
-    ),
-    exclude_no_sponsorship: bool = Query(
-        False,
-        description="Hide explicit no-sponsorship + citizenship-required roles (keeps the "
-        "~96% that say nothing about visa). The sensible default for visa-needing users.",
     ),
     exclude_ghost: bool = Query(
         False,
@@ -551,12 +608,6 @@ async def list_jobs(
         description="Only explicit new-grad / university / early-career / rotational programs "
         "(the best-fit, least-contested roles for fresh graduates).",
     ),
-    h1b_sponsor: bool = Query(
-        False, description="Only companies in the public DoL H-1B filer list (proven sponsors)"
-    ),
-    everify: bool = Query(
-        False, description="Only known E-Verify employers (required for the STEM OPT extension)"
-    ),
     direct_sources_only: bool = Query(
         False, description="Only official employer ATS and government job boards"
     ),
@@ -572,9 +623,6 @@ async def list_jobs(
     ),
     dedupe: bool = Query(
         True, description="Collapse near-duplicate reposts (same company+title) on the page"
-    ),
-    alpha: float = Query(
-        0.5, ge=0.0, le=1.0, description="Hybrid blend: 0=keyword, 1=vector"
     ),
     sort: str = Query(
         "relevance", description="posted_desc|relevance|salary_desc"
@@ -604,6 +652,28 @@ async def list_jobs(
     ``recommendation_refreshing=true``. Cost: a recommendation refill spends
     DeepSeek + Gemini calls per new job — mind the Gemini free-tier daily cap.
     """
+    # Round 10 S2: unpacked from the shared `CountableJobFilters` dependency
+    # (see its docstring above `list_jobs`) instead of individual params —
+    # the rest of this function is untouched, using these same local names.
+    # S2-review: these 14 names are a READ-ONLY, one-way copy — `shared` is
+    # never read again below this block, so reassigning one of these locals
+    # would silently diverge from it with no warning. Adding a NEW field to
+    # `CountableJobFilters` that this function should also use means adding
+    # it here too (this tuple, not type-checked); `count_jobs_since` doesn't
+    # have this gap — it uses `shared.model_dump()` directly — but rewriting
+    # every reference in this ~370-line body to `shared.*` was judged a
+    # bigger, riskier diff than this ticket's actual goal (fixing endpoint
+    # drift) warranted. `test_shared_job_filters_values_actually_flow_through`
+    # in test_api_smoke.py is the real guard against a field going missing
+    # from either endpoint's wiring.
+    (q, remote, visa, exp, source, company_size, employer_type, cap_exempt,
+     security_clearance, exclude_no_sponsorship, h1b_sponsor, everify,
+     date_range, alpha) = (
+        shared.q, shared.remote, shared.visa, shared.exp, shared.source,
+        shared.company_size, shared.employer_type, shared.cap_exempt,
+        shared.security_clearance, shared.exclude_no_sponsorship,
+        shared.h1b_sponsor, shared.everify, shared.date_range, shared.alpha,
+    )
     from_d, to_d, preset = _date_range_to_dates(date_range, date_from, date_to)
     store: WeaviateStore = request.app.state.weaviate_store
 
@@ -969,26 +1039,15 @@ async def jobs_by_state(
 async def count_jobs_since(
     request: Request,
     since: str = Query(..., description="ISO timestamp — count jobs ingested after this"),
-    q: str | None = Query(None),
-    remote: list[str] | None = Query(None),
-    visa: list[str] | None = Query(None),
-    exp: list[str] | None = Query(None),
-    source: list[str] | None = Query(None),
-    company_size: list[str] | None = Query(None),
-    employer_type: list[str] | None = Query(None),
-    cap_exempt: list[str] | None = Query(None),
-    security_clearance: list[str] | None = Query(None),
-    exclude_no_sponsorship: bool = Query(False),
-    h1b_sponsor: bool = Query(False),
-    everify: bool = Query(False),
-    date_range: str | None = Query(None),
+    shared: CountableJobFilters = Depends(_countable_job_filters),
 ) -> dict[str, int]:
     """Round 9 S3-T2: "N new jobs since you last loaded" for the browse view's
     banner — no saved search required. Reuses the same `_count_matches` the
     saved-search "new for me" badge already uses, just against a client-given
     timestamp (when the current page was loaded) instead of a saved search's
-    `last_checked_at`. Same filter shape as `/api/jobs`, trimmed to what
-    `_count_matches`/`build_filters` actually consult.
+    `last_checked_at`. Round 10 S2: filter params now come from the SAME
+    `CountableJobFilters` dependency `/api/jobs` uses — one declaration, not
+    two hand-kept-in-sync ones (see that model's docstring).
 
     Registered BEFORE `/api/jobs/{job_id}` below — FastAPI matches routes in
     registration order, and a literal path segment after a path-param route
@@ -999,15 +1058,8 @@ async def count_jobs_since(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="since must be an ISO timestamp.") from exc
     store: WeaviateStore = request.app.state.weaviate_store
-    filters = {
-        "q": q, "remote": remote, "visa": visa, "exp": exp, "source": source,
-        "company_size": company_size, "employer_type": employer_type,
-        "cap_exempt": cap_exempt, "security_clearance": security_clearance,
-        "exclude_no_sponsorship": exclude_no_sponsorship,
-        "h1b_sponsor": h1b_sponsor, "everify": everify, "date_range": date_range,
-    }
     try:
-        count = _count_matches(store, filters, since_dt)
+        count = _count_matches(store, shared.model_dump(), since_dt)
     except Exception:  # noqa: BLE001 — best-effort, never fatal to the banner
         count = 0
     return {"count": count}
@@ -2650,6 +2702,17 @@ async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
     Keyed by (ats, slug) — adding one that's already there silently updated
     it with no signal either way. ``already_existed`` lets callers show
     "already in your watchlist" instead of implying a fresh add.
+
+    Round 10 S1: this used to accept any syntactically-valid slug/region/site
+    with zero live verification — a manually-typed company (region/site left
+    at the form's default, or just wrong) got added, and nothing ever
+    signaled the mistake until a scheduled refresh silently returned 0 jobs
+    forever. Now probed the same way `/api/companies/parse-url` already is,
+    for every ATS this app can actually probe (see `_probe_ats_slug`) — but
+    ONLY on a fresh add or an actual region/site change (S1-review: probing
+    on EVERY update, including a bare `enabled` toggle on a company verified
+    months ago, cost a live network round-trip on a harmless edit and could
+    newly fail it on a transient vendor outage with nothing to fix).
     """
     # This is the user-input trust boundary for slug/region/site — they feed
     # an outbound Workday host/path on every scheduled refresh (see
@@ -2658,10 +2721,45 @@ async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
     err = validate_company_network_safety(company)
     if err:
         raise HTTPException(status_code=422, detail=err)
+    rel: RelationalStore = request.app.state.relational_store
+    existing = rel.get_company(company.ats, company.slug)
+    already_existed = existing is not None
+    needs_probe = existing is None or (
+        existing.region != company.region or existing.site != company.site
+    )
+    # Skip live verification for: `direct_apply_only` companies (deliberately
+    # unreachable/unscraped by design — FAANG/Oracle/etc., a probe would
+    # always fail and that's expected); and ATS types with no live-probe
+    # support at all (`workable`/`recruitee`/`none` — the same limitation
+    # `/api/companies/validate` already documents; don't block a legitimate
+    # add for a gap in probe coverage, not in the company itself).
+    if needs_probe and not company.direct_apply_only and company.ats in (
+        "greenhouse", "lever", "ashby", "rippling", "smartrecruiters", "workday",
+    ):
+        # S1-review: this endpoint is `async def` — FastAPI only offloads
+        # `def` handlers to a thread pool automatically. `_probe_ats_slug`
+        # is a blocking `requests` call; without `run_in_threadpool` it runs
+        # ON the single asyncio event loop and freezes every other request
+        # this process is serving for the full probe timeout (up to ~12s
+        # for Workday).
+        probe = await run_in_threadpool(
+            _probe_ats_slug,
+            ats=company.ats, slug=company.slug,
+            region=company.region or "wd1", site=company.site or "External",
+        )
+        if not probe["valid"]:
+            hint = (
+                "Check the slug/region/site, or paste a job-posting URL instead "
+                "(auto-fills verified values)." if not already_existed else
+                "The board didn't respond just now — try again shortly, or double-check "
+                "the new slug/region/site if you just changed one."
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=f"Could not verify a live board — {probe.get('error', 'no jobs found')}. {hint}",
+            )
     if not company.careers_url:
         company.careers_url = careers_url_for(company.ats, company.slug, company.region, company.site)
-    rel: RelationalStore = request.app.state.relational_store
-    already_existed = rel.get_company(company.ats, company.slug) is not None
     saved = rel.upsert_company(company)
     return {"company": saved, "already_existed": already_existed}
 

@@ -50,3 +50,9 @@ frontend/node_modules/
 .DS_Store
 Icon?
 *.log
+# agent-os skill scaffold — this repo uses its own wayfinder-Round convention
+# (docs/ROUNDN-PLAN.md) instead; never vendor or commit agent-os's workspace
+# files (DECISIONS.md/map.md/agent-os/ copy) into this repo.
+/agent-os/
+/.scratch/
+/DECISIONS.md
