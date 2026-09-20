@@ -9,6 +9,7 @@ scheduler, tests, CLI) can do::
 from jobscout.adapters.adzuna import AdzunaAdapter
 from jobscout.adapters.arbeitnow import ArbeitnowAdapter
 from jobscout.adapters.ashby import AshbyAdapter
+from jobscout.adapters.breezy import BreezyAdapter
 from jobscout.adapters.greenhouse import GreenhouseAdapter
 from jobscout.adapters.himalayas import HimalayasAdapter
 from jobscout.adapters.jobicy import JobicyAdapter
@@ -32,6 +33,7 @@ __all__ = [
     "AdzunaAdapter",
     "ArbeitnowAdapter",
     "AshbyAdapter",
+    "BreezyAdapter",
     "GreenhouseAdapter",
     "HimalayasAdapter",
     "JobicyAdapter",

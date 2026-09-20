@@ -2496,6 +2496,18 @@ def _probe_ats_slug(
                         "sample_title": jobs[0].get("name") if jobs else None}
             return {"valid": False, "error": f"HTTP {r.status_code}"}
 
+        if ats == "breezy":
+            url = f"https://{slug}.breezy.hr/json?verbose=true"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                jobs = r.json()
+                if not isinstance(jobs, list):
+                    return {"valid": False, "error": "unexpected response shape"}
+                return {"valid": True, "job_count": len(jobs),
+                        "sample_title": jobs[0]["name"] if jobs else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
         if ats == "workday":
             url = (f"https://{slug}.{region}.myworkdayjobs.com"
                    f"/wday/cxs/{slug}/{site}/jobs")
@@ -2534,7 +2546,7 @@ async def validate_company_ats(body: dict[str, Any]) -> dict[str, Any]:
         site=str(body.get("site") or "External").strip(),
     )
     if not result["valid"] and ats not in (
-        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters"
+        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters", "breezy"
     ):
         result["error"] = f"Validation not supported for {ats} — add manually."
     return result
@@ -2693,6 +2705,11 @@ _URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("smartrecruiters", re.compile(
         r"^https?://careers\.smartrecruiters\.com/([A-Za-z0-9._-]+)(?:/|$)"
     )),
+    # Breezy: subdomain-based like Workday, not path-based like the others
+    # above — {slug}.breezy.hr[/p/{posting-id}-{title-slug}]. The slug is the
+    # subdomain label itself, so it's captured before ".breezy.hr", not after
+    # a domain segment.
+    ("breezy", re.compile(r"^https?://([A-Za-z0-9-]+)\.breezy\.hr(?:/|$)")),
 ]
 # Workday: {tenant}.{region}.myworkdayjobs.com/[{locale}/]{site}/... — tenant,
 # region (wd1/wd5/wd503…), and site are all present in one string, which is
@@ -2765,7 +2782,7 @@ async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
     # `/api/companies/validate` already documents; don't block a legitimate
     # add for a gap in probe coverage, not in the company itself).
     if needs_probe and not company.direct_apply_only and company.ats in (
-        "greenhouse", "lever", "ashby", "rippling", "smartrecruiters", "workday",
+        "greenhouse", "lever", "ashby", "rippling", "smartrecruiters", "workday", "breezy",
     ):
         # S1-review: this endpoint is `async def` — FastAPI only offloads
         # `def` handlers to a thread pool automatically. `_probe_ats_slug`

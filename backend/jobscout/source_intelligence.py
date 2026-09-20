@@ -17,7 +17,7 @@ SourceKind = Literal["primary", "government", "curated", "aggregator", "scraper"
 # source for both screening and the application link.
 PRIMARY_SOURCES = frozenset({
     "greenhouse", "lever", "ashby", "workable", "workday", "rippling",
-    "recruitee", "smartrecruiters",
+    "recruitee", "smartrecruiters", "breezy",
 })
 GOVERNMENT_SOURCES = frozenset({"usajobs"})
 # Community-curated feeds whose records link straight to the employer's ATS

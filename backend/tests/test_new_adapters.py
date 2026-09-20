@@ -12,6 +12,7 @@ import pytest
 
 from jobscout.adapters.ashby import AshbyAdapter
 from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.breezy import BreezyAdapter
 from jobscout.adapters.greenhouse import GreenhouseAdapter, normalize_company_entries
 from jobscout.adapters.jobrightai import JobrightAIAdapter
 from jobscout.adapters.lever import LeverAdapter
@@ -456,6 +457,71 @@ def test_recruitee_keyword_filter_excludes():
                            "created_at": "2026-05-01 12:00:00 UTC"}]}
     adapter = RecruiteeAdapter(companies=["x"])
     assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Breezy ────────────────────────────────────────────────────────────────────
+
+def test_breezy_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the real {slug}.breezy.hr/json?verbose=true response
+    # (confirmed live against sandbox.breezy.hr while building this adapter).
+    payload = [{
+        "id": "fe21a80b0ca2",
+        "name": "Director of Finance",
+        "url": "https://acme.breezy.hr/p/fe21a80b0ca2-director-of-finance",
+        "published_date": "2026-09-10T20:28:24.075Z",
+        "location": {"name": "Williamsburg, VA", "is_remote": False},
+        "description": "<p>Own the books</p>",
+    }]
+    adapter = BreezyAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["finance"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Director of Finance"
+    assert j["company"] == "acme"
+    assert j["url"].startswith("https://acme.breezy.hr/")
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "fe21a80b0ca2"
+    assert j["description"] and "Own the books" in j["description"]
+    assert j["location"] == "Williamsburg, VA"
+    assert "remote" not in j  # is_remote False, location doesn't say remote either
+
+
+def test_breezy_remote_flag_from_is_remote():
+    payload = [{
+        "id": "1", "name": "Remote Engineer",
+        "url": "https://acme.breezy.hr/p/1-remote-engineer",
+        "published_date": "2026-09-10T20:28:24.075Z",
+        "location": {"name": "Anywhere (US)", "is_remote": True},
+    }]
+    adapter = BreezyAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_breezy_keyword_filter_excludes_nonmatching():
+    payload = [{"id": "1", "name": "Chef",
+                "url": "https://x.breezy.hr/p/1-chef",
+                "published_date": "2026-05-01T12:00:00.000Z"}]
+    adapter = BreezyAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_breezy_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    payload = [{"id": "1", "name": "Old Role",
+                "url": "https://x.breezy.hr/p/1-old-role",
+                "published_date": "2020-01-01T00:00:00.000Z"}]
+    adapter = BreezyAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpGet(payload))) == []
+
+
+def test_breezy_malformed_posting_is_skipped_not_raised():
+    # Missing both title and url — must be dropped, not crash the whole board.
+    payload = [{"id": "1"}]
+    adapter = BreezyAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
 
 
 # ── SmartRecruiters ───────────────────────────────────────────────────────────

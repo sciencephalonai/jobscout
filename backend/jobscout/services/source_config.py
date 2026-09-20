@@ -15,6 +15,7 @@ from jobscout.adapters import (
     AdzunaAdapter,
     ArbeitnowAdapter,
     AshbyAdapter,
+    BreezyAdapter,
     GreenhouseAdapter,
     HimalayasAdapter,
     JobicyAdapter,
@@ -45,8 +46,8 @@ _RUNTIME_SOURCE_OVERRIDES: dict[str, bool] = {}
 # first so the freshest, most authoritative jobs land before aggregators.
 _SOURCE_ORDER = [
     "greenhouse", "lever", "ashby", "workable", "workday", "rippling",
-    "recruitee", "smartrecruiters", "usajobs", "simplify", "adzuna", "remotive", "arbeitnow",
-    "jobicy", "remoteok", "workingnomads", "themuse", "himalayas", "rss",
+    "recruitee", "smartrecruiters", "breezy", "usajobs", "simplify", "adzuna", "remotive",
+    "arbeitnow", "jobicy", "remoteok", "workingnomads", "themuse", "himalayas", "rss",
     "jobrightai", "jobspy",
 ]
 
@@ -172,6 +173,8 @@ def _build_adapters(sources_cfg: dict[str, Any]) -> list[Any]:
             )
         elif name == "recruitee":
             adapters.append(RecruiteeAdapter(companies=cfg.get("companies", [])))
+        elif name == "breezy":
+            adapters.append(BreezyAdapter(companies=cfg.get("companies", [])))
         elif name == "smartrecruiters":
             adapters.append(
                 SmartRecruitersAdapter(

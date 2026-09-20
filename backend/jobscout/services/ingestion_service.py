@@ -15,6 +15,7 @@ from typing import Any
 
 from jobscout.adapters import (
     AshbyAdapter,
+    BreezyAdapter,
     GreenhouseAdapter,
     LeverAdapter,
     RecruiteeAdapter,
@@ -958,6 +959,7 @@ _REFRESH_ADAPTER: dict[str, Any] = {
     "smartrecruiters": lambda slugs: SmartRecruitersAdapter(
         companies=slugs, fetch_descriptions=True
     ),
+    "breezy": lambda slugs: BreezyAdapter(companies=slugs),
     # Workday items are {tenant, region, site, name, type} dicts (cap-exempt
     # universities/AMCs); the others are {token, type}.
     "workday": lambda tenants: WorkdayAdapter(tenants=tenants, fetch_descriptions=True),

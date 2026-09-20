@@ -237,3 +237,82 @@ def test_post_companies_reprobes_when_region_or_site_actually_changes(store, mon
     })
     assert r.status_code == 422
     assert calls["n"] == 1
+
+
+# --- Breezy HR: added following the same live-verification + URL-parsing
+# pattern as every other simple public-API ATS (Lever/Rippling/SmartRecruiters) ---
+
+class _FakeBreezyResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def json(self):
+        return self._payload
+
+
+def test_probe_ats_slug_breezy_valid(monkeypatch):
+    import jobscout.api.main as main
+
+    def fake_get(url, timeout=8, headers=None):
+        assert "acme.breezy.hr/json" in url
+        return _FakeBreezyResponse([{"id": "1", "name": "Director of Finance"}])
+
+    monkeypatch.setattr("requests.get", fake_get)
+    result = main._probe_ats_slug(ats="breezy", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 1
+    assert result["sample_title"] == "Director of Finance"
+
+
+def test_probe_ats_slug_breezy_no_jobs(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeBreezyResponse([]))
+    result = main._probe_ats_slug(ats="breezy", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 0
+    assert result["sample_title"] is None
+
+
+def test_probe_ats_slug_breezy_404(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeBreezyResponse(None, status_code=404))
+    result = main._probe_ats_slug(ats="breezy", slug="not-a-real-company")
+    assert result["valid"] is False
+
+
+def test_parse_company_url_breezy_posting_and_root():
+    import jobscout.api.main as main
+
+    parsed = main.parse_company_url("https://sandbox.breezy.hr/p/fe21a80b0ca2-director-of-finance")
+    assert parsed == {"ats": "breezy", "slug": "sandbox"}
+
+    parsed_root = main.parse_company_url("https://sandbox.breezy.hr")
+    assert parsed_root == {"ats": "breezy", "slug": "sandbox"}
+
+
+def test_parse_company_url_non_breezy_unaffected():
+    import jobscout.api.main as main
+
+    # A domain that merely CONTAINS "breezy" must not false-positive-match.
+    assert main.parse_company_url("https://notbreezy.hr/careers") is None
+    assert main.parse_company_url("https://jobs.lever.co/acme") == {"ats": "lever", "slug": "acme"}
+
+
+def test_post_companies_breezy_end_to_end(store, monkeypatch):
+    """A Breezy company add is live-verified the same as every other
+    supported ATS (Round 10 S1's gate) — full round trip through the real
+    endpoint, not just the probe function in isolation."""
+    import jobscout.api.main as main
+
+    monkeypatch.setattr(main, "_probe_ats_slug",
+                         lambda **kw: {"valid": True, "job_count": 3, "sample_title": "x"})
+    r = _client(store).post("/api/companies", json={
+        "slug": "sandbox", "ats": "breezy", "name": "Sandbox",
+    })
+    assert r.status_code == 200
+    saved = store.get_company("breezy", "sandbox")
+    assert saved is not None
+    assert saved.careers_url == "https://sandbox.breezy.hr"
