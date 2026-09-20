@@ -12,6 +12,7 @@ const ATS_OPTIONS = [
   { value: 'rippling',        label: 'Rippling',         hint: 'e.g. company-slug' },
   { value: 'smartrecruiters', label: 'SmartRecruiters',  hint: 'e.g. CompanyName' },
   { value: 'recruitee',       label: 'Recruitee',        hint: 'e.g. company-slug' },
+  { value: 'breezy',          label: 'Breezy HR',        hint: 'e.g. company-slug  (from company.breezy.hr)' },
 ]
 
 const EMPLOYER_TYPES = [
@@ -73,6 +74,19 @@ export default function AddToWatchlistModal({ onClose }: Props) {
 
   // Reset validation whenever the form changes
   const resetValidation = () => setValidation({ status: 'idle' })
+  // Bug fix: `addStatus` used to only ever be set, never reset, so after
+  // adding one company the Add button stayed permanently disabled
+  // (`addStatus === 'done'` in its disabled= check) even after pasting a
+  // fresh link and successfully re-validating it — the form looked ready
+  // but silently couldn't submit again without closing and reopening the
+  // whole modal. Call this everywhere a NEW attempt starts (detect, or any
+  // manual field edit), same places `resetValidation` already fires.
+  const resetForNewAttempt = () => {
+    resetValidation()
+    setAddStatus('idle')
+    setAddError('')
+    setAlreadyExisted(false)
+  }
 
   const handleValidate = async () => {
     if (!slug.trim()) return
@@ -98,6 +112,12 @@ export default function AddToWatchlistModal({ onClose }: Props) {
     if (!pastedUrl.trim()) return
     setDetectStatus('detecting')
     setDetectError('')
+    // Starting a fresh detect means a fresh company — clear the previous
+    // one's name too (left in the field, it would silently carry over
+    // onto whatever this new link turns out to be) and any leftover
+    // added/validated state from the last add.
+    setName('')
+    resetForNewAttempt()
     try {
       const res = await fetch('/api/companies/parse-url', {
         method: 'POST',
@@ -189,7 +209,7 @@ export default function AddToWatchlistModal({ onClose }: Props) {
           </label>
           <div className="flex gap-2">
             <input type="text" value={pastedUrl}
-              onChange={(e) => { setPastedUrl(e.target.value); setDetectStatus('idle') }}
+              onChange={(e) => { setPastedUrl(e.target.value); setDetectStatus('idle'); resetForNewAttempt() }}
               placeholder="https://company.wd5.myworkdayjobs.com/2/job/..."
               className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
@@ -223,7 +243,7 @@ export default function AddToWatchlistModal({ onClose }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">ATS type</label>
-              <select value={ats} onChange={(e) => { setAts(e.target.value); resetValidation() }}
+              <select value={ats} onChange={(e) => { setAts(e.target.value); resetForNewAttempt() }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 {ATS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -245,7 +265,7 @@ export default function AddToWatchlistModal({ onClose }: Props) {
               {ats === 'workday' ? 'Workday tenant slug' : 'ATS slug / token'}
             </label>
             <input type="text" value={slug}
-              onChange={(e) => { setSlug(e.target.value); resetValidation() }}
+              onChange={(e) => { setSlug(e.target.value); resetForNewAttempt() }}
               placeholder={hintText}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
@@ -257,7 +277,7 @@ export default function AddToWatchlistModal({ onClose }: Props) {
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Region</label>
                 <input type="text" value={region}
-                  onChange={(e) => { setRegion(e.target.value); resetValidation() }}
+                  onChange={(e) => { setRegion(e.target.value); resetForNewAttempt() }}
                   placeholder="wd1, wd5, wd3…"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -265,7 +285,7 @@ export default function AddToWatchlistModal({ onClose }: Props) {
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Career site path</label>
                 <input type="text" value={site}
-                  onChange={(e) => { setSite(e.target.value); resetValidation() }}
+                  onChange={(e) => { setSite(e.target.value); resetForNewAttempt() }}
                   placeholder="External"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />

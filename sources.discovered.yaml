@@ -113,6 +113,8 @@ sources:
       type: for_profit
     - token: transmarketgroup
       type: for_profit
+    - token: hearst
+      type: for_profit
   lever:
     companies:
     - token: finn
@@ -134,6 +136,8 @@ sources:
     - token: plus-2
       type: for_profit
     - token: palantir
+      type: for_profit
+    - token: matchgroup
       type: for_profit
   ashby:
     companies:
