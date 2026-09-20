@@ -200,6 +200,34 @@ sources:
     # or /api/companies/discover once real Breezy-hosted employers are found.
     companies: []
 
+  teamtailor:
+    enabled: true            # public Teamtailor JSON Feed, no key; per-company boards
+    # Each company: Teamtailor subdomain (from {slug}.teamtailor.com) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.teamtailor.com job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  personio:
+    enabled: true            # public Personio XML job feed, no key; per-company boards
+    # Each company: Personio subdomain (from {slug}.jobs.personio.de) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.jobs.personio.de job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  trakstar_hire:
+    enabled: true            # public Trakstar Hire (formerly Recruiterbox) JSON feed, no key
+    # Each company: Trakstar Hire client_name (from {slug}.hire.trakstar.com) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.hire.trakstar.com job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  polymer:
+    enabled: true            # public Polymer job-board API, no key; per-org boards
+    # Each company: Polymer org slug (from jobs.polymer.co/{slug}) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://jobs.polymer.co/{slug} job-posting URL, auto-detected and live-verified).
+    companies: []
+
   smartrecruiters:
     enabled: true            # public SmartRecruiters Posting API; reaches bigger firms
     fetch_descriptions: true # one extra request per job for the full description

@@ -16,10 +16,14 @@ from jobscout.adapters.breezy import BreezyAdapter
 from jobscout.adapters.greenhouse import GreenhouseAdapter, normalize_company_entries
 from jobscout.adapters.jobrightai import JobrightAIAdapter
 from jobscout.adapters.lever import LeverAdapter
+from jobscout.adapters.personio import PersonioAdapter
+from jobscout.adapters.polymer import PolymerAdapter
 from jobscout.adapters.recruitee import RecruiteeAdapter
 from jobscout.adapters.rippling import RipplingAdapter
 from jobscout.adapters.rss import RssAdapter
 from jobscout.adapters.smartrecruiters import SmartRecruitersAdapter
+from jobscout.adapters.teamtailor import TeamtailorAdapter
+from jobscout.adapters.trakstar_hire import TrakstarHireAdapter
 from jobscout.adapters.workable import WorkableAdapter
 from jobscout.adapters.workday import WorkdayAdapter, parse_workday_detail
 from jobscout.enrich import derive_cap_exempt
@@ -522,6 +526,260 @@ def test_breezy_malformed_posting_is_skipped_not_raised():
     payload = [{"id": "1"}]
     adapter = BreezyAdapter(companies=["x"])
     assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Teamtailor ────────────────────────────────────────────────────────────────
+
+def test_teamtailor_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL {subdomain}.teamtailor.com/jobs.json response
+    # (JSON Feed v1.1 + Teamtailor's own _jobposting schema.org extension;
+    # confirmed live against signicat.teamtailor.com/jobs.json).
+    payload = {
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [{
+            "id": "624b0d97-7996-4432-9fe5-1f1cc3cc501c",
+            "title": "Java Cloud & DevOps Engineer",
+            "url": "https://acme.teamtailor.com/jobs/8370976-java-cloud-devops-engineer",
+            "date_published": "2026-09-14T09:15:47+02:00",
+            "content_html": "<p>Build the cloud &amp; DevOps stack</p>",
+            "_jobposting": {
+                "jobLocation": [{"address": {"addressLocality": "Enschede", "addressCountry": "NL"}}],
+            },
+        }],
+    }
+    adapter = TeamtailorAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Java Cloud & DevOps Engineer"
+    assert j["company"] == "acme"
+    assert j["url"].startswith("https://acme.teamtailor.com/")
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "624b0d97-7996-4432-9fe5-1f1cc3cc501c"
+    assert j["description"] and "cloud & DevOps" in j["description"]
+    assert j["location"] == "Enschede, NL"
+    assert "remote" not in j
+
+
+def test_teamtailor_remote_flag_inferred_from_location():
+    payload = {"items": [{
+        "id": "1", "title": "Remote Engineer",
+        "url": "https://acme.teamtailor.com/jobs/1-remote-engineer",
+        "date_published": "2026-09-14T09:15:47+02:00",
+        "_jobposting": {"jobLocation": [{"address": {"addressLocality": "Remote", "addressCountry": ""}}]},
+    }]}
+    adapter = TeamtailorAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_teamtailor_keyword_filter_excludes_nonmatching():
+    payload = {"items": [{"id": "1", "title": "Chef",
+                           "url": "https://x.teamtailor.com/jobs/1-chef",
+                           "date_published": "2026-05-01T12:00:00+00:00"}]}
+    adapter = TeamtailorAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_teamtailor_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    payload = {"items": [{"id": "1", "title": "Old Role",
+                           "url": "https://x.teamtailor.com/jobs/1-old-role",
+                           "date_published": "2020-01-01T00:00:00+00:00"}]}
+    adapter = TeamtailorAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpGet(payload))) == []
+
+
+def test_teamtailor_malformed_posting_is_skipped_not_raised():
+    payload = {"items": [{"id": "1"}]}  # missing title and url
+    adapter = TeamtailorAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Personio ──────────────────────────────────────────────────────────────────
+
+_PERSONIO_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+<position>
+    <id>1834171</id>
+    <office>Munich</office>
+    <name>Staff Software Engineer</name>
+    <jobDescriptions>
+        <jobDescription>
+            <name>The Role</name>
+            <value><![CDATA[<p>Build &amp; scale things</p>]]></value>
+        </jobDescription>
+    </jobDescriptions>
+    <createdAt>2026-09-14T09:15:47+00:00</createdAt>
+</position>
+</workzag-jobs>"""
+
+
+def test_personio_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL {company}.jobs.personio.de/xml?language=en response
+    # (confirmed live). No url field in the feed — the job-detail URL is
+    # CONSTRUCTED from the company subdomain + id (verified: a GET against
+    # that constructed path 307-redirects to the real canonical job page).
+    adapter = PersonioAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpText(_PERSONIO_XML)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Staff Software Engineer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://acme.jobs.personio.de/job/1834171"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "1834171"
+    assert j["description"] and "Build & scale things" in j["description"]
+    assert j["location"] == "Munich"
+
+
+def test_personio_keyword_filter_excludes_nonmatching():
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search(["chef"], None, 5, None, FakeHttpText(_PERSONIO_XML))) == []
+
+
+def test_personio_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    adapter = PersonioAdapter(companies=["x"])
+    since = datetime(2027, 1, 1, tzinfo=UTC)  # after the fixture's createdAt
+    assert list(adapter.search([], None, 5, since, FakeHttpText(_PERSONIO_XML))) == []
+
+
+def test_personio_malformed_xml_is_skipped_not_raised():
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpText("<not-xml"))) == []
+
+
+def test_personio_position_missing_name_is_skipped_not_raised():
+    xml = """<workzag-jobs><position><id>1</id></position></workzag-jobs>"""
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpText(xml))) == []
+
+
+# ── Trakstar Hire (Recruiterbox) ──────────────────────────────────────────────
+
+def test_trakstar_hire_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL jsapi.recruiterbox.com/v1/openings response
+    # (confirmed live against a real client_name). No date field anywhere in
+    # the feed — posted_date is always None here, by design (see the
+    # adapter's module docstring), so `since` filtering is a documented no-op.
+    payload = {
+        "meta": {"offset": 0, "limit": 20, "total": 1},
+        "objects": [{
+            "id": "fk0xza5", "title": "Backend Engineer",
+            "description": "<p>Ship &amp; own services</p>",
+            "location": {"city": "Austin", "state": "TX", "country": "US"},
+            "hosted_url": "https://acme.hire.trakstar.com/jobs/fk0xza5/",
+            "allows_remote": False,
+        }],
+    }
+    adapter = TrakstarHireAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Backend Engineer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://acme.hire.trakstar.com/jobs/fk0xza5/"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "fk0xza5"
+    assert j["description"] and "Ship & own services" in j["description"]
+    assert j["location"] == "Austin, TX, US"
+    assert j["posted_date"] is None
+    assert "remote" not in j
+
+
+def test_trakstar_hire_remote_flag_from_allows_remote():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1},
+               "objects": [{"id": "1", "title": "Remote Engineer",
+                            "hosted_url": "https://acme.hire.trakstar.com/jobs/1/",
+                            "allows_remote": True}]}
+    adapter = TrakstarHireAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_trakstar_hire_keyword_filter_excludes_nonmatching():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1},
+               "objects": [{"id": "1", "title": "Chef",
+                            "hosted_url": "https://x.hire.trakstar.com/jobs/1/"}]}
+    adapter = TrakstarHireAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_trakstar_hire_malformed_posting_is_skipped_not_raised():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1}, "objects": [{"id": "1"}]}
+    adapter = TrakstarHireAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Polymer ───────────────────────────────────────────────────────────────────
+
+def test_polymer_list_plus_detail():
+    # Shape mirrors the REAL api.polymer.co/v1/hire/organizations/{slug}/jobs
+    # (list) and .../jobs/{id} (detail) responses (confirmed live) — the list
+    # endpoint has no description, matching WorkdayAdapter's own two-phase
+    # list-then-detail shape in this same package.
+    list_payload = {"items": [{
+        "id": 30084, "title": "Back End Developer",
+        "display_location": "Phoenix, AZ",
+        "job_post_url": "https://jobs.polymer.co/acme/30084",
+        "published_at": "2026-09-14T09:15:47.000Z",
+        "remoteness_pretty": "Remote friendly",
+    }], "meta": {"total": 1}}
+    detail_payload = {"id": 30084, "description": "<p>Ship &amp; own backend services</p>"}
+    adapter = PolymerAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(
+        ["developer"], None, 5, None, FakeHttpListThenDetail(list_payload, detail_payload),
+    ))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Back End Developer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://jobs.polymer.co/acme/30084"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "30084"
+    assert j["description"] and "Ship & own backend services" in j["description"]
+    assert j["location"] == "Phoenix, AZ"
+    assert j["remote"] == "remote"  # "Remote friendly" substring match
+
+
+def test_polymer_keyword_filter_excludes_nonmatching_without_detail_call():
+    # The keyword filter runs BEFORE the detail call — a non-matching title
+    # must never spend the extra request.
+    list_payload = {"items": [{"id": 1, "title": "Chef",
+                                "job_post_url": "https://jobs.polymer.co/x/1",
+                                "published_at": "2026-05-01T12:00:00.000Z"}],
+                     "meta": {"total": 1}}
+
+    class _NoDetailCall:
+        def get(self, url, params=None, *, api_source=False):
+            if "/jobs/1" in url and url.rstrip("/").endswith("/1"):
+                raise AssertionError("detail call made for a keyword-filtered-out posting")
+            return FakeResp(list_payload)
+
+    adapter = PolymerAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, _NoDetailCall())) == []
+
+
+def test_polymer_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    list_payload = {"items": [{"id": 1, "title": "Old Role",
+                                "job_post_url": "https://jobs.polymer.co/x/1",
+                                "published_at": "2020-01-01T00:00:00.000Z"}],
+                     "meta": {"total": 1}}
+    adapter = PolymerAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpListThenDetail(list_payload, {}))) == []
+
+
+def test_polymer_malformed_posting_is_skipped_not_raised():
+    list_payload = {"items": [{"id": 1}], "meta": {"total": 1}}  # missing title/url
+    adapter = PolymerAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpListThenDetail(list_payload, {}))) == []
 
 
 # ── SmartRecruiters ───────────────────────────────────────────────────────────

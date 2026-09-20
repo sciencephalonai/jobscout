@@ -27,7 +27,8 @@ _SLUG_ATS = ("greenhouse", "lever", "ashby", "workable")
 # entry (superset of _SLUG_ATS — Workday is excluded, it needs {tenant,region,site}).
 _ALL_SLUG_ATS = (
     "greenhouse", "lever", "ashby", "workable", "rippling", "recruitee",
-    "smartrecruiters", "breezy",
+    "smartrecruiters", "breezy", "teamtailor", "personio", "trakstar_hire",
+    "polymer",
 )
 # _SLUG_ATS is meant to be a strict subset of _ALL_SLUG_ATS. These two used to
 # be one name that a merge duplicated with different values; keep them honest.
@@ -67,6 +68,14 @@ def careers_url_for(
         return f"https://jobs.smartrecruiters.com/{slug}"
     if ats == "breezy":
         return f"https://{slug}.breezy.hr"
+    if ats == "teamtailor":
+        return f"https://{slug}.teamtailor.com"
+    if ats == "personio":
+        return f"https://{slug}.jobs.personio.de"
+    if ats == "trakstar_hire":
+        return f"https://{slug}.hire.trakstar.com"
+    if ats == "polymer":
+        return f"https://jobs.polymer.co/{slug}"
     if ats == "workday":
         return f"https://{slug}.{region or 'wd1'}.myworkdayjobs.com/{site or 'External'}"
     return None

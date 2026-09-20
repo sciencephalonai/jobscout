@@ -22,6 +22,8 @@ from jobscout.adapters import (
     JobrightAIAdapter,
     JobSpyAdapter,
     LeverAdapter,
+    PersonioAdapter,
+    PolymerAdapter,
     RecruiteeAdapter,
     RemoteOKAdapter,
     RemotiveAdapter,
@@ -29,7 +31,9 @@ from jobscout.adapters import (
     RssAdapter,
     SimplifyAdapter,
     SmartRecruitersAdapter,
+    TeamtailorAdapter,
     TheMuseAdapter,
+    TrakstarHireAdapter,
     USAJobsAdapter,
     WorkableAdapter,
     WorkdayAdapter,
@@ -46,7 +50,8 @@ _RUNTIME_SOURCE_OVERRIDES: dict[str, bool] = {}
 # first so the freshest, most authoritative jobs land before aggregators.
 _SOURCE_ORDER = [
     "greenhouse", "lever", "ashby", "workable", "workday", "rippling",
-    "recruitee", "smartrecruiters", "breezy", "usajobs", "simplify", "adzuna", "remotive",
+    "recruitee", "smartrecruiters", "breezy", "teamtailor", "personio",
+    "trakstar_hire", "polymer", "usajobs", "simplify", "adzuna", "remotive",
     "arbeitnow", "jobicy", "remoteok", "workingnomads", "themuse", "himalayas", "rss",
     "jobrightai", "jobspy",
 ]
@@ -175,6 +180,14 @@ def _build_adapters(sources_cfg: dict[str, Any]) -> list[Any]:
             adapters.append(RecruiteeAdapter(companies=cfg.get("companies", [])))
         elif name == "breezy":
             adapters.append(BreezyAdapter(companies=cfg.get("companies", [])))
+        elif name == "teamtailor":
+            adapters.append(TeamtailorAdapter(companies=cfg.get("companies", [])))
+        elif name == "personio":
+            adapters.append(PersonioAdapter(companies=cfg.get("companies", [])))
+        elif name == "trakstar_hire":
+            adapters.append(TrakstarHireAdapter(companies=cfg.get("companies", [])))
+        elif name == "polymer":
+            adapters.append(PolymerAdapter(companies=cfg.get("companies", [])))
         elif name == "smartrecruiters":
             adapters.append(
                 SmartRecruitersAdapter(

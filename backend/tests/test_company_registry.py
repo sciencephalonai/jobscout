@@ -316,3 +316,163 @@ def test_post_companies_breezy_end_to_end(store, monkeypatch):
     saved = store.get_company("breezy", "sandbox")
     assert saved is not None
     assert saved.careers_url == "https://sandbox.breezy.hr"
+
+
+# --- Teamtailor / Personio / Trakstar Hire / Polymer: added following the
+# same live-verification + URL-parsing pattern as Breezy above ---
+
+class _FakeXmlResponse:
+    def __init__(self, text, status_code=200):
+        self.text = text
+        self.status_code = status_code
+
+
+def test_probe_ats_slug_teamtailor_valid(monkeypatch):
+    import jobscout.api.main as main
+
+    def fake_get(url, timeout=8, headers=None):
+        assert "acme.teamtailor.com/jobs.json" in url
+        return _FakeBreezyResponse({"items": [{"id": "1", "title": "Engineer"}]})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    result = main._probe_ats_slug(ats="teamtailor", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 1
+    assert result["sample_title"] == "Engineer"
+
+
+def test_probe_ats_slug_teamtailor_404(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeBreezyResponse(None, status_code=404))
+    assert main._probe_ats_slug(ats="teamtailor", slug="not-a-real-company")["valid"] is False
+
+
+def test_probe_ats_slug_personio_valid(monkeypatch):
+    import jobscout.api.main as main
+
+    xml = "<workzag-jobs><position><id>1</id><name>Engineer</name></position></workzag-jobs>"
+
+    def fake_get(url, timeout=8, headers=None):
+        assert "acme.jobs.personio.de/xml" in url
+        return _FakeXmlResponse(xml)
+
+    monkeypatch.setattr("requests.get", fake_get)
+    result = main._probe_ats_slug(ats="personio", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 1
+    assert result["sample_title"] == "Engineer"
+
+
+def test_probe_ats_slug_personio_404(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeXmlResponse("", status_code=404))
+    assert main._probe_ats_slug(ats="personio", slug="not-a-real-company")["valid"] is False
+
+
+def test_probe_ats_slug_trakstar_hire_valid(monkeypatch):
+    import jobscout.api.main as main
+
+    def fake_get(url, timeout=8, headers=None):
+        assert "client_name=acme" in url
+        return _FakeBreezyResponse({"meta": {"total": 1}, "objects": [{"id": "1", "title": "Engineer"}]})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    result = main._probe_ats_slug(ats="trakstar_hire", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 1
+    assert result["sample_title"] == "Engineer"
+
+
+def test_probe_ats_slug_trakstar_hire_404(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeBreezyResponse(None, status_code=404))
+    assert main._probe_ats_slug(ats="trakstar_hire", slug="not-a-real-company")["valid"] is False
+
+
+def test_probe_ats_slug_polymer_valid(monkeypatch):
+    import jobscout.api.main as main
+
+    def fake_get(url, timeout=8, headers=None):
+        assert "organizations/acme/jobs" in url
+        return _FakeBreezyResponse({"meta": {"total": 1}, "items": [{"id": 1, "title": "Engineer"}]})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    result = main._probe_ats_slug(ats="polymer", slug="acme")
+    assert result["valid"] is True
+    assert result["job_count"] == 1
+    assert result["sample_title"] == "Engineer"
+
+
+def test_probe_ats_slug_polymer_404(monkeypatch):
+    import jobscout.api.main as main
+
+    monkeypatch.setattr("requests.get", lambda *a, **k: _FakeBreezyResponse(None, status_code=404))
+    assert main._probe_ats_slug(ats="polymer", slug="not-a-real-company")["valid"] is False
+
+
+def test_parse_company_url_teamtailor_posting_and_root():
+    import jobscout.api.main as main
+
+    parsed = main.parse_company_url("https://acme.teamtailor.com/jobs/1-engineer")
+    assert parsed == {"ats": "teamtailor", "slug": "acme"}
+    assert main.parse_company_url("https://acme.teamtailor.com") == {"ats": "teamtailor", "slug": "acme"}
+
+
+def test_parse_company_url_personio_posting_and_root():
+    import jobscout.api.main as main
+
+    parsed = main.parse_company_url("https://acme.jobs.personio.de/job/1834171")
+    assert parsed == {"ats": "personio", "slug": "acme"}
+    assert main.parse_company_url("https://acme.jobs.personio.de") == {"ats": "personio", "slug": "acme"}
+
+
+def test_parse_company_url_trakstar_hire_posting_and_root():
+    import jobscout.api.main as main
+
+    parsed = main.parse_company_url("https://acme.hire.trakstar.com/jobs/fk0xza5/")
+    assert parsed == {"ats": "trakstar_hire", "slug": "acme"}
+    assert main.parse_company_url("https://acme.hire.trakstar.com") == {"ats": "trakstar_hire", "slug": "acme"}
+
+
+def test_parse_company_url_polymer_posting_and_root():
+    import jobscout.api.main as main
+
+    parsed = main.parse_company_url("https://jobs.polymer.co/acme/30084")
+    assert parsed == {"ats": "polymer", "slug": "acme"}
+    assert main.parse_company_url("https://jobs.polymer.co/acme") == {"ats": "polymer", "slug": "acme"}
+
+
+def test_parse_company_url_new_ats_domains_dont_cross_match():
+    import jobscout.api.main as main
+
+    # Each new pattern must not accidentally swallow a DIFFERENT ATS's URL,
+    # and a lookalike-but-wrong domain must not false-positive.
+    assert main.parse_company_url("https://acme.personio.de/careers") is None  # missing ".jobs."
+    assert main.parse_company_url("https://not-trakstar.com/jobs") is None
+    assert main.parse_company_url("https://jobs.lever.co/acme") == {"ats": "lever", "slug": "acme"}
+
+
+def test_post_companies_teamtailor_personio_trakstar_polymer_end_to_end(store, monkeypatch):
+    """Same live-verification round trip as Breezy's own end-to-end test,
+    for all 4 new ATS types."""
+    import jobscout.api.main as main
+
+    monkeypatch.setattr(main, "_probe_ats_slug",
+                         lambda **kw: {"valid": True, "job_count": 3, "sample_title": "x"})
+    cases = [
+        ("teamtailor", "acme", "https://acme.teamtailor.com"),
+        ("personio", "acme", "https://acme.jobs.personio.de"),
+        ("trakstar_hire", "acme", "https://acme.hire.trakstar.com"),
+        ("polymer", "acme", "https://jobs.polymer.co/acme"),
+    ]
+    for ats, slug, expected_url in cases:
+        r = _client(store).post("/api/companies", json={
+            "slug": slug, "ats": ats, "name": ats.title(),
+        })
+        assert r.status_code == 200, (ats, r.text)
+        saved = store.get_company(ats, slug)
+        assert saved is not None
+        assert saved.careers_url == expected_url

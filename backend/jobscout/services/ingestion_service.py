@@ -18,9 +18,13 @@ from jobscout.adapters import (
     BreezyAdapter,
     GreenhouseAdapter,
     LeverAdapter,
+    PersonioAdapter,
+    PolymerAdapter,
     RecruiteeAdapter,
     RipplingAdapter,
     SmartRecruitersAdapter,
+    TeamtailorAdapter,
+    TrakstarHireAdapter,
     WorkableAdapter,
     WorkdayAdapter,
 )
@@ -960,6 +964,10 @@ _REFRESH_ADAPTER: dict[str, Any] = {
         companies=slugs, fetch_descriptions=True
     ),
     "breezy": lambda slugs: BreezyAdapter(companies=slugs),
+    "teamtailor": lambda slugs: TeamtailorAdapter(companies=slugs),
+    "personio": lambda slugs: PersonioAdapter(companies=slugs),
+    "trakstar_hire": lambda slugs: TrakstarHireAdapter(companies=slugs),
+    "polymer": lambda slugs: PolymerAdapter(companies=slugs),
     # Workday items are {tenant, region, site, name, type} dicts (cap-exempt
     # universities/AMCs); the others are {token, type}.
     "workday": lambda tenants: WorkdayAdapter(tenants=tenants, fetch_descriptions=True),

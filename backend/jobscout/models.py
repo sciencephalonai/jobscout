@@ -205,7 +205,8 @@ class Company(BaseModel):
     slug: str
     ats: Literal[
         "greenhouse", "lever", "ashby", "workday", "workable", "rippling",
-        "recruitee", "smartrecruiters", "breezy", "none",
+        "recruitee", "smartrecruiters", "breezy", "teamtailor", "personio",
+        "trakstar_hire", "polymer", "none",
     ] = "none"
     name: str
     careers_url: str | None = None

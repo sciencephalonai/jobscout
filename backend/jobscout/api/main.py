@@ -2508,6 +2508,56 @@ def _probe_ats_slug(
                         "sample_title": jobs[0]["name"] if jobs else None}
             return {"valid": False, "error": f"HTTP {r.status_code}"}
 
+        if ats == "teamtailor":
+            url = f"https://{slug}.teamtailor.com/jobs.json"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                items = r.json().get("items", [])
+                return {"valid": True, "job_count": len(items),
+                        "sample_title": items[0].get("title") if items else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "personio":
+            url = f"https://{slug}.jobs.personio.de/xml?language=en"
+            r = _req.get(url, timeout=timeout, headers={"User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                import xml.etree.ElementTree as _ET
+                try:
+                    positions = _ET.fromstring(r.text).findall("position")
+                except _ET.ParseError:
+                    return {"valid": False, "error": "unexpected response shape"}
+                sample = None
+                if positions:
+                    name_el = positions[0].find("name")
+                    sample = name_el.text if name_el is not None else None
+                return {"valid": True, "job_count": len(positions), "sample_title": sample}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "trakstar_hire":
+            url = f"https://jsapi.recruiterbox.com/v1/openings?client_name={slug}&limit=5"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                data = r.json()
+                objects = data.get("objects", [])
+                total = (data.get("meta") or {}).get("total", len(objects))
+                return {"valid": True, "job_count": total,
+                        "sample_title": objects[0].get("title") if objects else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "polymer":
+            url = f"https://api.polymer.co/v1/hire/organizations/{slug}/jobs"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                data = r.json()
+                items = data.get("items", [])
+                total = (data.get("meta") or {}).get("total", len(items))
+                return {"valid": True, "job_count": total,
+                        "sample_title": items[0].get("title") if items else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
         if ats == "workday":
             url = (f"https://{slug}.{region}.myworkdayjobs.com"
                    f"/wday/cxs/{slug}/{site}/jobs")
@@ -2546,7 +2596,8 @@ async def validate_company_ats(body: dict[str, Any]) -> dict[str, Any]:
         site=str(body.get("site") or "External").strip(),
     )
     if not result["valid"] and ats not in (
-        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters", "breezy"
+        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters", "breezy",
+        "teamtailor", "personio", "trakstar_hire", "polymer",
     ):
         result["error"] = f"Validation not supported for {ats} — add manually."
     return result
@@ -2710,6 +2761,20 @@ _URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # subdomain label itself, so it's captured before ".breezy.hr", not after
     # a domain segment.
     ("breezy", re.compile(r"^https?://([A-Za-z0-9-]+)\.breezy\.hr(?:/|$)")),
+    # Teamtailor: also subdomain-based — {subdomain}.teamtailor.com[/jobs/{id}-{title-slug}]
+    ("teamtailor", re.compile(r"^https?://([A-Za-z0-9-]+)\.teamtailor\.com(?:/|$)")),
+    # Personio: also subdomain-based — {company}.jobs.personio.de[/job/{id}].
+    # NOTE the middle ".jobs." segment — the slug is everything before it, so
+    # this pattern (unlike breezy/teamtailor's plain "{slug}.domain.tld") must
+    # explicitly match past ".jobs.personio.de", not just ".personio.de".
+    ("personio", re.compile(r"^https?://([A-Za-z0-9-]+)\.jobs\.personio\.de(?:/|$)")),
+    # Trakstar Hire (formerly Recruiterbox): {client_name}.hire.trakstar.com[/jobs/{id}/].
+    # Same "domain has an extra label before the slug" shape as Personio above.
+    ("trakstar_hire", re.compile(r"^https?://([A-Za-z0-9-]+)\.hire\.trakstar\.com(?:/|$)")),
+    # Polymer: PATH-based like Greenhouse/Lever, not subdomain-based — the
+    # public job-board host is fixed (jobs.polymer.co) and the org slug is a
+    # path segment: jobs.polymer.co/{org_slug}[/{job_id}].
+    ("polymer", re.compile(r"^https?://jobs\.polymer\.co/([A-Za-z0-9._-]+)(?:/|$)")),
 ]
 # Workday: {tenant}.{region}.myworkdayjobs.com/[{locale}/]{site}/... — tenant,
 # region (wd1/wd5/wd503…), and site are all present in one string, which is
@@ -2783,6 +2848,7 @@ async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
     # add for a gap in probe coverage, not in the company itself).
     if needs_probe and not company.direct_apply_only and company.ats in (
         "greenhouse", "lever", "ashby", "rippling", "smartrecruiters", "workday", "breezy",
+        "teamtailor", "personio", "trakstar_hire", "polymer",
     ):
         # S1-review: this endpoint is `async def` — FastAPI only offloads
         # `def` handlers to a thread pool automatically. `_probe_ats_slug`
