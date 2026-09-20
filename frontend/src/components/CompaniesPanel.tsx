@@ -2,11 +2,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowClockwise, ArrowSquareOut, CloudArrowDown, CloudArrowUp, MagnifyingGlass, Plus, X } from '@phosphor-icons/react'
+import {
+  ArrowClockwise, ArrowSquareOut, Check, CloudArrowDown, CloudArrowUp, MagnifyingGlass,
+  PencilSimple, Plus, X,
+} from '@phosphor-icons/react'
 import type { Company, CompanyFilters, DiscoveryResult } from '../types'
 import {
   useCompanies, useDiscoverCompanies, useExportCompaniesToSeed, useRefreshCompanies,
-  useSyncCompaniesFromSeed,
+  useSyncCompaniesFromSeed, useUpdateCompany,
 } from '../api/client'
 
 const TIER_OPTIONS = [
@@ -69,6 +72,23 @@ export default function CompaniesPanel() {
   const discover = useDiscoverCompanies()
   const syncFromSeed = useSyncCompaniesFromSeed()
   const exportToSeed = useExportCompaniesToSeed()
+  // Inline name editing — one row at a time. Persists via the same upsert
+  // POST /api/companies "Add company" already uses, keyed by (ats, slug);
+  // "Save to seed" (already in this panel) syncs it into
+  // sources.discovered.yaml the same way any other registry edit does.
+  const updateCompany = useUpdateCompany()
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const startEditingName = (c: Company) => {
+    setEditingKey(`${c.ats}/${c.slug}`)
+    setEditingName(c.name)
+  }
+  const saveEditingName = (c: Company) => {
+    const trimmed = editingName.trim()
+    setEditingKey(null)
+    if (!trimmed || trimmed === c.name) return
+    updateCompany.mutate({ ...c, name: trimmed })
+  }
   // Per-row status instead of a plain "added" boolean — a failed Add (network
   // hiccup, backend busy) used to throw with no handling: the row just sat on
   // "Add" forever with zero feedback, and re-clicking Add-all kept re-hitting
@@ -499,7 +519,32 @@ export default function CompaniesPanel() {
                     <input type="checkbox" aria-label={`Select ${c.name}`}
                       checked={selected.has(key)} onChange={() => toggleSelected(key)} />
                   </td>
-                  <td className="px-3 py-2 font-medium text-slate-800">{c.name}</td>
+                  <td className="px-3 py-2 font-medium text-slate-800">
+                    {editingKey === key ? (
+                      <div className="flex items-center gap-1">
+                        <input autoFocus value={editingName}
+                          onChange={(e) => setEditingName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') saveEditingName(c)
+                            if (e.key === 'Escape') setEditingKey(null)
+                          }}
+                          onBlur={() => saveEditingName(c)}
+                          className="control-focus w-full rounded border border-slate-300 px-1.5 py-0.5 text-sm" />
+                        <button type="button" aria-label="Save name" onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => saveEditingName(c)}
+                          className="control-focus shrink-0 text-emerald-600 hover:text-emerald-700">
+                          <Check size={14} weight="bold" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => startEditingName(c)}
+                        title="Click to rename"
+                        className="control-focus group inline-flex items-center gap-1 rounded hover:bg-slate-100 px-1 -mx-1">
+                        {c.name}
+                        <PencilSimple size={11} className="text-slate-300 opacity-0 group-hover:opacity-100" />
+                      </button>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-slate-500">{c.tier}</td>
                   <td className="px-3 py-2">
                     {c.direct_apply_only ? (

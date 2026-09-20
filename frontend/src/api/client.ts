@@ -275,6 +275,29 @@ export function useExportCompaniesToSeed() {
   })
 }
 
+/**
+ * Rename (or otherwise edit metadata on) an existing registry company.
+ * `POST /api/companies` is a real upsert — keyed by (ats, slug), calling it
+ * again for a company that already exists updates it in place rather than
+ * duplicating it. Reused here for renaming rather than adding a second
+ * endpoint the backend doesn't need.
+ *
+ * IMPORTANT: this is a full replace, not a merge — the backend builds a
+ * fresh `Company(...)` from exactly the fields in the request body, so any
+ * field NOT sent reverts to the model's default (silently wiping tier,
+ * open_roles, known_h1b_sponsor, etc.). Callers must pass the FULL existing
+ * `Company` object with only the changed field(s) overridden, not a sparse
+ * `{ats, slug, name}` patch.
+ */
+export function useUpdateCompany() {
+  const queryClient = useQueryClient()
+  return useMutation<{ company: Company; already_existed: boolean }, Error, Company>({
+    mutationFn: (company) =>
+      apiFetch('/api/companies', { method: 'POST', body: JSON.stringify(company) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companies'] }),
+  })
+}
+
 /** Read the current backend wiring (storage mode, active backends, key presence). */
 export function useSettings() {
   return useQuery({
