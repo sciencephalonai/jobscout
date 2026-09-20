@@ -70,6 +70,15 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   const createSaved = useCreateSavedSearch()
   const deepTopN = useDeepMatchTopN()
   const lastSeen = useLastSeen(forYou ? activeProfileId : null)
+  // Backlog: "auto deep-match top-N" — locked interpretation (user's own
+  // call, asked explicitly since this spends real LLM calls without a
+  // click): auto-fires ONCE per profile, only on a first-ever For You
+  // visit with zero analyzed jobs yet, bounded to top 3 (not the manual
+  // button's 10) — informed via a banner after, never silent, never
+  // repeats. localStorage flag is the "once" gate, same pattern as
+  // useLastSeen just above.
+  const [autoAnalyzedBanner, setAutoAnalyzedBanner] = useState(false)
+  const autoDeepMatchTriedRef = useRef<string | null>(null)
   // Round 9 S3-T2: "N new jobs" banner for Discover (For You already has its
   // own "new since last visit" pill above, over the loaded page only — this
   // one is a real backend count against every matching job, not just the
@@ -169,6 +178,39 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     () => filteredJobs.filter((j) => !deepResults[j.job_id]),
     [filteredJobs, deepResults],
   )
+
+  // Auto deep-match, once per profile — see the locked-interpretation
+  // comment above. Waits for allJobs to actually be loaded (isLoading
+  // false) so "zero analyzed" isn't mistaken for "nothing loaded yet".
+  useEffect(() => {
+    if (!forYou || !activeProfileId || isLoading || allJobs.length === 0) return
+    const key = `jobscout.autoDeepMatched:${activeProfileId}`
+    if (localStorage.getItem(key)) return
+    if (autoDeepMatchTriedRef.current === activeProfileId) return  // one attempt per mount, even mid-load
+    if (analyzedCount > 0) {
+      // Already has AI verdicts (e.g. from a prior manual run before this
+      // flag existed) — mark done without spending anything.
+      localStorage.setItem(key, '1')
+      return
+    }
+    // Bug caught in review: `unanalyzed` is derived from `filteredJobs`,
+    // which respects the "show only new" toggle — if that toggle happens
+    // to be on with nothing new loaded, `unanalyzed` is empty even though
+    // `allJobs` isn't. Batch selection here must be independent of that
+    // orthogonal UI filter, or the localStorage flag below gets written
+    // with an empty batch and the profile is silently, permanently
+    // skipped with no analysis ever run and no banner shown.
+    const batch = allJobs.filter((j) => !deepResults[j.job_id]).slice(0, 3).map((j) => j.job_id)
+    if (batch.length === 0) return  // nothing to analyze yet — try again next render, don't lock in
+    autoDeepMatchTriedRef.current = activeProfileId
+    localStorage.setItem(key, '1')
+    deepTopN.mutate(
+      { profileId: activeProfileId, jobIds: batch },
+      { onSuccess: () => setAutoAnalyzedBanner(true) },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forYou, activeProfileId, isLoading, allJobs, analyzedCount, deepResults])
+
   // Auto-rank by AI once any results exist; the "✕" chip reverts to server order.
   const [aiRankOverride, setAiRankOverride] = useState<boolean | null>(null)
   const aiRanked = (aiRankOverride ?? analyzedCount > 0)
@@ -309,6 +351,17 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
                 className="control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border border-signal-200 bg-signal-50 px-2.5 py-1 text-[0.7rem] font-semibold text-signal-700 hover:bg-signal-100">
                 <Sparkle size={12} weight="fill" />
                 {newSinceCount} new job{newSinceCount === 1 ? '' : 's'} — Show
+              </button>
+            )}
+            {/* Auto deep-match's one-time, informed banner — see the locked
+                interpretation above; dismissible since it's not actionable,
+                just a heads-up that LLM calls were spent automatically. */}
+            {autoAnalyzedBanner && (
+              <button type="button" onClick={() => setAutoAnalyzedBanner(false)}
+                title="Dismiss"
+                className="control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border border-signal-200 bg-signal-50 px-2.5 py-1 text-[0.7rem] font-semibold text-signal-700 hover:bg-signal-100">
+                <MagicWand size={12} weight="fill" />
+                Analyzed your top matches with AI — ✕
               </button>
             )}
           </div>

@@ -82,26 +82,7 @@ with a clear reason it's not yet buildable.
 
 ## Not yet specified
 
-- Applied-jobs importer / auto-hide — needs grilling: what counts as "I
-  applied" (an ATS confirmation email? a manual mark?), where the importer
-  reads from, whether auto-hide is a hard filter or a badge.
-- Daily new-matches digest — "email-shaped output" per old backlog notes;
-  needs grilling: does this repo take on outbound email at all (no mail
-  sending exists today), or is "digest" better served by the in-app banner
-  Round 9 just shipped plus a daily-summary VIEW, not an actual email?
-- Auto deep-match of For You top-N — a manual `useDeepMatchTopN` already
-  exists; needs grilling: what triggers "auto" (a schedule? every refresh?),
-  and the real LLM-spend cost of doing it unprompted, against the same
-  budget-discipline Round 9 just spent effort protecting.
-- Semantic-score caching — the backlog note is conditional ("if For You
-  latency regresses"); needs a measurement first (is this an actual problem
-  today?), not a build-it-anyway.
-- Raise the 200-recommendation ceiling via precomputed feeds — needs
-  grilling: what's actually hitting that ceiling today, and whether
-  "precomputed" means a background job (new infra) or just a bigger
-  in-request pull.
-- Structured-editor drag-reorder — smallest, most self-contained item;
-  needs only a quick look at which editor(s) currently lack it.
+- All 6 items graduated this round (Sprint 3+ below). Nothing left in fog.
 
 ## Out of scope
 
@@ -281,13 +262,96 @@ correctly, nothing to change); `staleTime`/query-key structuring
 keys in `useJobs` — both already match the researched best practice, no
 work needed).
 
-### Sprint 3+ — Backlog graduation (fog, not yet tickets)
+### Sprint 3+ — Backlog graduation
 
-Each item in "Not yet specified" above graduates into its own sprint once
-grilled — one at a time, in the order listed there (drag-reorder first:
-smallest, most self-contained). Not pre-ticketed here on purpose: the
-wayfinder discipline is not slicing fog into tickets before the question is
-sharp enough to state precisely.
+Each pre-Round-6 backlog item, graduated by actually reading the code first
+(not guessing from the old one-line notes) — 2 turned out already built, 1
+turned out to not exist as described, 1 needed a real product/cost
+decision (asked the user directly rather than guessed), 2 were built.
+
+#### Ticket B1 — Applied-jobs importer / auto-hide
+`wayfinder:task` · ✅ already built, pre-dates this backlog note
+- `POST /api/profiles/{id}/import-applied` (api/main.py) already parses a
+  pasted markdown tracker table (`| Date | Company | Role | Link | Notes |`),
+  matches by URL then normalized company+title, marks matched jobs
+  `applied`. `get_excluded_job_ids` (relational.py) already auto-hides
+  `applied`/`oa`/`interview`/`offer`/`rejected`/`hidden` from every profile
+  feed. `test_import_applied_marks_jobs_from_markdown_table` covers it.
+  The backlog note predated this build and was never removed — closed here.
+
+#### Ticket B2 — Raise the 200-recommendation ceiling
+`wayfinder:task` · ✅ resolved — no such ceiling exists in the current code
+- Grepped the whole backend for a hardcoded 200-item recommendation cap.
+  Found none — the only `200` near "jobs" anywhere is `/api/jobs`'s generic
+  `page_size` upper bound (`le=200`), an unrelated pagination limit that
+  predates and is unrelated to any recommendation-specific ceiling. Either
+  this was already lifted in an earlier round with no doc update, or the
+  original note described something that was never literally "200" in
+  code. No action to take; removed from backlog as stale.
+
+#### Ticket B3 — Semantic-score caching
+`wayfinder:task` · ✅ resolved — addressed by Sprint UX, no separate work needed
+- The backlog note was explicitly conditional: "if For You latency
+  regresses." Sprint UX's dual research pass (industry patterns + a real
+  code audit) found and fixed the actual dominant latency cost
+  (`_fetch_facets`'s 8 sequential round-trips, plus blocking calls on the
+  event loop) on the exact code path For You shares with every other job
+  search. No evidence a SEPARATE semantic-score cache is needed on top of
+  that fix; building one without a measured regression would be
+  speculative. Revisit only if a real regression is measured post-fix.
+
+#### Ticket B4 — Daily new-matches digest
+`wayfinder:task` · ✅ resolved — superseded by existing infrastructure, no new build
+- No outbound-email infrastructure exists in this repo (confirmed: no
+  mail-sending code anywhere). The two already-shipped mechanisms cover
+  the real intent: the saved-search `new_count` badge (checked live, any
+  time) and Round 9's "N new jobs" banner (real-time, not daily-batched).
+  Building a THIRD, redundant "daily digest" view on top of two
+  already-working "what's new" surfaces was judged not worth the added
+  surface area. If the user specifically wants an actual outbound email
+  digest (a real, different capability — this repo sends none today),
+  that's a fresh, explicit ask, not an interpretation of this old note.
+
+#### Ticket B5 — Structured-editor drag-reorder
+`wayfinder:task` · ✅ done
+- All 7 structured-resume entry lists (education, experience, projects,
+  certifications, publications, achievements, custom sections) share ONE
+  modal component (`EntriesModal` in `ProfileStructured.tsx`) — fixing
+  drag-reorder there fixes all 7 at once. Native HTML5 drag-and-drop (no
+  new dependency for a plain list reorder) via a grip handle
+  (`DotsSixVertical`) in the sidebar list. Also added keyboard/
+  screen-reader-reachable Move-up/Move-down buttons in the detail panel
+  header — drag alone would exclude anyone not using a mouse/touch
+  pointer, and this repo's own prior review rounds have taken WCAG
+  seriously elsewhere. `tsc --noEmit` + `vite build` clean.
+
+#### Ticket B6 — Auto deep-match of For You top-N
+`wayfinder:task` · ✅ done
+- Real product/cost judgment call (unprompted LLM spend against the
+  user's own budget) — asked the user directly rather than guess. Locked
+  answer: **one-time auto-trigger + informed banner**, not fully silent
+  every load, not left manual-only. Implemented: fires once per profile
+  (localStorage-gated, same pattern as the existing `useLastSeen`), only
+  on a first-ever For You visit with zero analyzed jobs, bounded to top 3
+  (the manual button's own batch stays 10 — auto stays smaller on
+  purpose), followed by a dismissible "Analyzed your top matches with AI"
+  banner — informed, never silent, structurally can't repeat or run away
+  (the localStorage flag is set before the mutation even fires). `tsc
+  --noEmit` + `vite build` clean.
+- **Review (bug-hunt) found and fixed a real bug:** the batch was
+  originally computed from `unanalyzed` (derived from `filteredJobs`,
+  which respects the "show only new" toggle) rather than from `allJobs`
+  directly. If that toggle happened to be on with nothing new loaded, the
+  batch was empty — but the localStorage "done" flag was written anyway,
+  permanently skipping the profile with no analysis ever run and no
+  banner shown, no user-visible signal anything was skipped. Fixed:
+  batch is now computed straight from `allJobs` (independent of the
+  orthogonal "show only new" filter), and the flag is only written once a
+  non-empty batch is confirmed. `drag-reorder`'s `reorder()` index math
+  was independently traced for all 4 move directions and found correct;
+  no other findings (StrictMode double-invoke, rapid profile switching,
+  and index-key row-state concerns were checked and ruled out).
+  `tsc --noEmit` + `vite build` re-verified clean after the fix.
 
 ### Final round
 
