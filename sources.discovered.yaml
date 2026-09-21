@@ -139,6 +139,30 @@ sources:
       type: for_profit
     - token: matchgroup
       type: for_profit
+    - token: coderpad
+      type: for_profit
+    - token: novara
+      type: for_profit
+    - token: startengine
+      type: for_profit
+    - token: termgrid
+      type: for_profit
+    - token: aircall
+      type: for_profit
+    - token: traackr
+      type: for_profit
+    - token: openx
+      type: for_profit
+    - token: voleon
+      type: for_profit
+    - token: wealthfront
+      type: for_profit
+    - token: sambatv
+      type: for_profit
+    - token: waveapps
+      type: for_profit
+    - token: unusual
+      type: for_profit
   ashby:
     companies:
     - token: ema
@@ -244,6 +268,26 @@ sources:
   rippling:
     companies:
     - token: walden-robotics
+      type: for_profit
+    - token: chess
+      type: for_profit
+    - token: button
+      type: for_profit
+    - token: steno-careers-page
+      type: for_profit
+    - token: calibrate
+      type: for_profit
+    - token: supplierio
+      type: for_profit
+    - token: orderco
+      type: for_profit
+    - token: covalent
+      type: for_profit
+    - token: genlogs-corporation
+      type: for_profit
+    - token: createmusicgroup
+      type: for_profit
+    - token: skillable-careers
       type: for_profit
   workday:
     tenants:
@@ -457,3 +501,125 @@ sources:
       site: External
       type: university
       name: Western Governors University
+  smartrecruiters:
+    companies:
+    - token: Wish
+      type: for_profit
+    - token: FederatoTechnologies
+      type: for_profit
+    - token: Brilent
+      type: for_profit
+    - token: WesternDigital
+      type: for_profit
+    - token: AbbVie
+      type: for_profit
+    - token: Versant3
+      type: for_profit
+  workable:
+    accounts:
+    - token: rokt
+      type: for_profit
+    - token: writesonic
+      type: for_profit
+    - token: seeq
+      type: for_profit
+    - token: atria-health
+      type: for_profit
+    - token: poly-ai
+      type: for_profit
+    - token: govx
+      type: for_profit
+    - token: bask-health-1
+      type: for_profit
+  recruitee:
+    companies:
+    - token: duckduckgo
+      type: for_profit
+    - token: deephealth
+      type: for_profit
+    - token: curotec
+      type: for_profit
+    - token: trafilea
+      type: for_profit
+    - token: aikidosecurity
+      type: for_profit
+    - token: resourcefultalentgroup
+      type: for_profit
+    - token: viderity
+      type: for_profit
+  trakstar_hire:
+    companies:
+    - token: terrapower
+      type: for_profit
+    - token: registrarcorp
+      type: for_profit
+    - token: bonaventureseniorliving
+      type: for_profit
+    - token: appliedavionics
+      type: for_profit
+    - token: finario
+      type: for_profit
+    - token: moengage
+      type: for_profit
+    - token: whatfix101
+      type: for_profit
+    - token: stax
+      type: for_profit
+    - token: regenified
+      type: for_profit
+    - token: vikingcruises
+      type: for_profit
+    - token: aprco
+      type: for_profit
+    - token: ascellatech
+      type: for_profit
+  polymer:
+    companies:
+    - token: leland
+      type: for_profit
+    - token: voiceops
+      type: for_profit
+    - token: levellr
+      type: for_profit
+    - token: eli
+      type: for_profit
+  breezy:
+    companies:
+    - token: vagaro
+      type: for_profit
+    - token: bear-robotics
+      type: for_profit
+    - token: joincitizen
+      type: for_profit
+    - token: centrl
+      type: for_profit
+    - token: veta-virtual-inc
+      type: for_profit
+    - token: themis-insight
+      type: for_profit
+    - token: shuvel
+      type: for_profit
+    - token: continued
+      type: for_profit
+    - token: polco
+      type: for_profit
+    - token: nuview
+      type: for_profit
+  teamtailor:
+    companies:
+    - token: tixtrack
+      type: for_profit
+    - token: empower.na
+      type: for_profit
+    - token: thaia.na
+      type: for_profit
+    - token: playbypoint.na
+      type: for_profit
+    - token: usgnorthamerica
+      type: for_profit
+    - token: hatchglobalsearch.na
+      type: for_profit
+    - token: globalops.na
+      type: for_profit
+    - token: positivelypartners
+      type: for_profit
