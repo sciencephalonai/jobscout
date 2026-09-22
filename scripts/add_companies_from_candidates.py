@@ -16,6 +16,45 @@ mechanical, reusable, no-API-key-needed other half: given a list of candidates,
 verify + add + persist to the seed file, every time, without re-writing this
 logic.
 
+Candidates are verified CONCURRENTLY (--workers, default 6) — safe because the
+backend's own per-domain rate limiter (adapters/base.py, shared across the
+whole process) still serializes any two candidates that land on the same ATS
+domain; this only removes the pointless queuing between candidates on
+DIFFERENT domains (a Lever candidate and an Ashby candidate have zero reason
+to wait on each other). Same trick as ingestion_service.py's fetch pool.
+
+DISCOVERY PLAYBOOK — repeatable Google queries per ATS, so each round is a
+recipe, not a random search. `-site:` excludes boards already in sources.yaml
+to avoid re-finding the same companies; swap in a fresh set of already-seen
+slugs each round.
+    greenhouse:       site:job-boards.greenhouse.io OR site:boards.greenhouse.io "United States"
+    lever:             site:jobs.lever.co "United States" -site:jobs.lever.co/<known-slug>
+    ashby:             site:jobs.ashbyhq.com "United States"
+    workable:          site:apply.workable.com "United States"
+    recruitee:         site:recruitee.com careers "United States"
+    smartrecruiters:   site:jobs.smartrecruiters.com "United States"
+    rippling:          site:ats.rippling.com jobs
+    trakstar_hire:     site:hire.trakstar.com "United States"
+    breezy:            site:breezy.hr careers
+    teamtailor:        site:teamtailor.com "United States" -"na.teamtailor" (also try the .na
+                        region-prefixed subdomain variant directly — many US orgs use it)
+    personio:          low yield — DACH-region product, confirmed near-zero real US customers
+                        across two research rounds. Deprioritize; don't keep re-searching it.
+    polymer:           low yield — thin US footprint (3-8 real companies total observed).
+                        Treat any find here as a bonus, not an expected quota.
+    workday:            different shape entirely — search "<company> careers site:myworkdayjobs.com"
+                        per target company, not a generic query (no single Workday domain).
+
+After a batch of URLs comes back from any of these, feed them through
+`Claude in Chrome` or Playwright's browser_network_requests on the real page
+if `curl` returns something suspicious (a cached/stale page, a 403, a client
+identity that doesn't match) — this session's Round 10 correction pass found
+several companies whose Google-cached URL 404'd for real (moved ATS) while a
+DIFFERENT slug on a different ATS was their live board. `add_one` below only
+catches "board doesn't resolve at all" (422) — it can't catch "board resolves
+but is a different, stale copy of a company that migrated elsewhere". That
+needs the same live-network-trace check used this round, not a bigger script.
+
 Usage:
     python scripts/add_companies_from_candidates.py candidates.json
     python scripts/add_companies_from_candidates.py candidates.json --dry-run
@@ -38,6 +77,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import requests
@@ -87,6 +127,7 @@ def main() -> None:
     ap.add_argument("--api-url", default="http://127.0.0.1:8000")
     ap.add_argument("--dry-run", action="store_true", help="Print what would happen, add nothing")
     ap.add_argument("--no-export", action="store_true", help="Skip the export-to-seed step at the end")
+    ap.add_argument("--workers", type=int, default=6, help="Concurrent verify+add calls (default 6)")
     args = ap.parse_args()
 
     candidates = load_candidates(args.candidates_file)
@@ -110,17 +151,25 @@ def main() -> None:
         return
 
     added, already, failed = [], [], []
-    for c in new:
-        result = add_one(args.api_url, c)
-        if not result["ok"]:
-            failed.append(result)
-            print(f"  FAIL  {c['ats']:<15} {c['slug']:<25} {c['name']:<30} {result['error']}")
-        elif result["already_existed"]:
-            already.append(result)
-            print(f"  DUP   {c['ats']:<15} {c['slug']:<25} {c['name']}")
-        else:
-            added.append(result)
-            print(f"  OK    {c['ats']:<15} {c['slug']:<25} {c['name']}")
+    # Concurrent across candidates — safe because the backend's own per-domain
+    # rate limiter (shared process-wide) still serializes any two candidates
+    # on the same ATS domain. This only removes queuing between UNRELATED
+    # domains (a Lever candidate has no reason to wait on an Ashby one).
+    workers = max(1, args.workers)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(add_one, args.api_url, c): c for c in new}
+        for future in as_completed(futures):
+            result = future.result()
+            c = futures[future]
+            if not result["ok"]:
+                failed.append(result)
+                print(f"  FAIL  {c['ats']:<15} {c['slug']:<25} {c['name']:<30} {result['error']}")
+            elif result["already_existed"]:
+                already.append(result)
+                print(f"  DUP   {c['ats']:<15} {c['slug']:<25} {c['name']}")
+            else:
+                added.append(result)
+                print(f"  OK    {c['ats']:<15} {c['slug']:<25} {c['name']}")
 
     print(f"\n{len(added)} added, {len(already)} already existed, {len(failed)} failed to verify")
 
