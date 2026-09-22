@@ -115,6 +115,10 @@ sources:
       type: for_profit
     - token: hearst
       type: for_profit
+    - token: terrapowerllc
+      type: for_profit
+    - token: polyai
+      type: for_profit
   lever:
     companies:
     - token: finn
@@ -264,6 +268,14 @@ sources:
     - token: trulioo
       type: for_profit
     - token: yotta
+      type: for_profit
+    - token: voleon
+      type: for_profit
+    - token: leland
+      type: for_profit
+    - token: duck-duck-go
+      type: for_profit
+    - token: Citizen
       type: for_profit
   rippling:
     companies:
