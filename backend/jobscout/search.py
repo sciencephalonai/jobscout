@@ -18,6 +18,12 @@ from jobscout.models import GHOST_STALE_DAYS, Job, JobsResponse
 from jobscout.source_intelligence import CURATED_SOURCES, GOVERNMENT_SOURCES, PRIMARY_SOURCES
 from jobscout.store import COLLECTION_NAME, WeaviateStore, _props_to_job
 
+# Weaviate's server-side `QUERY_MAXIMUM_RESULTS` default — not overridden in
+# docker-compose.yml. A single fetch_objects()/hybrid() call above this raises
+# a hard `WeaviateQueryError` (confirmed by reproducing it directly), not a
+# soft/tunable limit. See its use in execute_search's no-query branch.
+_WEAVIATE_MAX_RESULTS = 10_000
+
 # ---------------------------------------------------------------------------
 # Date preset → timedelta mapping
 # ---------------------------------------------------------------------------
@@ -389,12 +395,17 @@ def execute_search(
     collection = store._client.collections.get(COLLECTION_NAME)
     offset = (page - 1) * page_size
 
+    # `total` computed once up front (was computed a second time, redundantly,
+    # further down in the old code) and reused below to size the no-query
+    # light-fetch — see `_WEAVIATE_MAX_RESULTS`'s comment at that call site
+    # for the real cap this bumps into once the corpus passes 10k.
+    try:
+        count_result = collection.aggregate.over_all(filters=filters, total_count=True)
+        total = count_result.total_count or 0
+    except Exception:
+        total = 0
+
     if count_only:
-        try:
-            count_result = collection.aggregate.over_all(filters=filters, total_count=True)
-            total = count_result.total_count or 0
-        except Exception:
-            total = 0
         return JobsResponse(total=total, page=page, page_size=page_size, jobs=[], facets={})
 
     if q and q.strip():
@@ -418,10 +429,26 @@ def execute_search(
         # across limits (verified on 1.27.0 and 1.27.27). So for keyword-free
         # browsing we fetch ALL matching rows as light (job_id + sort-key)
         # records, sort + paginate in Python, then hydrate just the page.
-        # ~2-3k rows of 3 fields is cheap; revisit if the corpus nears 10k.
+        #
+        # _WEAVIATE_MAX_RESULTS is a HARD SERVER-SIDE CAP (Weaviate's default
+        # `QUERY_MAXIMUM_RESULTS`, not configured in docker-compose.yml so it's
+        # the 10_000 default) — confirmed by reproducing directly: requesting
+        # above it raises `WeaviateQueryError: ... query maximum results
+        # exceeded`, a hard 500, not a soft/tunable limit. So the correctness
+        # bug this comment used to describe (jobs past 10_000, when unfiltered,
+        # silently unreachable by pagination even though `total` reports the
+        # real count) is real and confirmed — corpus is 24k+ as of Round 10 —
+        # but fixing it needs either raising Weaviate's own
+        # QUERY_MAXIMUM_RESULTS env var (docker-compose.yml) + a container
+        # restart, or switching this fetch to Weaviate's cursor-based
+        # `collection.iterator()` (which has no such cap but doesn't accept
+        # `filters`, so it would need client-side filtering — a bigger
+        # change). Neither is safe to do silently from here; clamp to the
+        # confirmed-working cap for now rather than 500 on every unfiltered
+        # request past it.
         light = collection.query.fetch_objects(
             filters=filters,
-            limit=10_000,
+            limit=min(total, _WEAVIATE_MAX_RESULTS) if total else _WEAVIATE_MAX_RESULTS,
             return_properties=["job_id", "posted_date", "salary_max"],
         )
         _far_past = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
@@ -454,16 +481,12 @@ def execute_search(
         job_id = props.get("job_id", "")
         jobs.append(_props_to_job(props, job_id=job_id))
 
-    # Total count — use a simple aggregate (Weaviate has no built-in total
-    # with pagination, so we run a cheap count-only query).
-    try:
-        count_result = collection.aggregate.over_all(
-            filters=filters,
-            total_count=True,
-        )
-        total = count_result.total_count or 0
-    except Exception:
-        total = len(jobs)  # fallback: at least the current page count
+    # `total` already computed up front (reused to size the no-query
+    # light-fetch above) — no second aggregate call needed here. If that
+    # earlier aggregate itself failed (total left at 0), fall back to at
+    # least the current page's count rather than reporting a false zero.
+    if total == 0 and jobs:
+        total = len(jobs)
 
     # 8 aggregate round-trips — skip for intermediate/candidate fetches (the
     # recommendation pipeline pulls candidate windows where facets are unused).
