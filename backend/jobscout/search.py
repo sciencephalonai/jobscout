@@ -18,11 +18,16 @@ from jobscout.models import GHOST_STALE_DAYS, Job, JobsResponse
 from jobscout.source_intelligence import CURATED_SOURCES, GOVERNMENT_SOURCES, PRIMARY_SOURCES
 from jobscout.store import COLLECTION_NAME, WeaviateStore, _props_to_job
 
-# Weaviate's server-side `QUERY_MAXIMUM_RESULTS` default — not overridden in
-# docker-compose.yml. A single fetch_objects()/hybrid() call above this raises
-# a hard `WeaviateQueryError` (confirmed by reproducing it directly), not a
-# soft/tunable limit. See its use in execute_search's no-query branch.
-_WEAVIATE_MAX_RESULTS = 10_000
+# Must match `QUERY_MAXIMUM_RESULTS` in docker-compose.yml — Weaviate's hard
+# server-side cap on any single query's result count. A single
+# fetch_objects()/hybrid() call above this raises a hard `WeaviateQueryError`
+# (confirmed by reproducing it directly), not a soft/tunable limit. Cursor-
+# based pagination (collection.iterator()/`after`) has no such cap but
+# Weaviate's own API forbids combining `after` with `filters` ("where cannot
+# be set with after and limit parameters", confirmed directly) — so it can't
+# replace this for a filtered query, only for an unfiltered full scan. See
+# its use in execute_search's no-query branch.
+_WEAVIATE_MAX_RESULTS = 100_000
 
 # ---------------------------------------------------------------------------
 # Date preset → timedelta mapping

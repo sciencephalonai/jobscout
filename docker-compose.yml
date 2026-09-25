@@ -13,6 +13,13 @@ services:
       - weaviate_data:/var/lib/weaviate
     environment:
       QUERY_DEFAULTS_LIMIT: "25"
+      # Hard server-side cap on any single query's result count (default
+      # 10_000 when unset). Corpus passed that in Round 10 (24k+ jobs),
+      # which silently made unfiltered browsing past the first 10,000 rows
+      # unreachable — see _WEAVIATE_MAX_RESULTS in backend/jobscout/search.py.
+      # 100_000 is 4x current corpus size; bump both this and that constant
+      # together if it's ever approached again.
+      QUERY_MAXIMUM_RESULTS: "100000"
       AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
       PERSISTENCE_DATA_PATH: "/var/lib/weaviate"
       DEFAULT_VECTORIZER_MODULE: "none"
