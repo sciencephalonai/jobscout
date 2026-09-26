@@ -354,6 +354,109 @@ def _fetch_facets(
 
 
 # ---------------------------------------------------------------------------
+# Chunked no-query light-fetch (Option C — built, NOT yet wired into
+# execute_search; see the docstring below and _WEAVIATE_MAX_RESULTS above)
+# ---------------------------------------------------------------------------
+#
+# Not called from anywhere in this module yet. execute_search's no-query
+# branch still does the single fetch_objects(limit=_WEAVIATE_MAX_RESULTS)
+# call, unchanged, live, tested. This function is the long-term replacement
+# for that call once validated — swap it in deliberately (one line), not as
+# a side effect of touching this file. Until then both code paths exist;
+# only the old one runs.
+#
+# Retention purges postings older than settings.retention_days (60), so the
+# WHOLE corpus always lives inside a fixed window — chunking by day keeps
+# each chunk's row count at roughly corpus_size / 60 regardless of how big
+# the corpus grows, so no single chunk approaches _WEAVIATE_MAX_RESULTS even
+# as the corpus scales past what a single fetch_objects call could ever
+# return. That's the property Option A (a bigger hardcoded cap) doesn't
+# have: A needs raising again at some future corpus size; this doesn't.
+
+_CHUNK_FETCH_WORKERS = 16  # bounded so a huge date span can't open too many threads at once
+
+# Per-window `limit` — deliberately its OWN small constant, NOT
+# _WEAVIATE_MAX_RESULTS. Confirmed directly: Weaviate validates the
+# REQUESTED limit value against its server cap regardless of how many rows
+# would actually match — a one-day window that would only ever return ~a
+# few hundred rows still gets rejected if it *asks* for 100_000. Tying this
+# to the whole-corpus ceiling would silently reintroduce the exact bug this
+# function exists to avoid the moment that ceiling needs raising again.
+# 5_000/day is generous headroom over any realistic volume for a curated,
+# few-hundred-company personal job board — raise only if a single day's
+# postings genuinely approach it (unlikely at any scale this tool targets).
+_CHUNK_WINDOW_LIMIT = 5_000
+
+
+def _light_fetch_chunked(
+    collection: Any,
+    filters: Any | None,
+    retention_days: int,
+) -> list[Any]:
+    """Fetch every object matching *filters* across day-bounded windows,
+    run concurrently, merged into one list — the no-cap replacement for a
+    single ``fetch_objects(limit=_WEAVIATE_MAX_RESULTS)`` call.
+
+    Returns raw Weaviate objects (job_id/posted_date/salary_max properties
+    only — same light shape the caller already hydrates from), NOT yet
+    deduplicated across chunk boundaries (day windows are exclusive on one
+    side so a real object can only ever land in one window) and NOT sorted
+    (the caller already sorts the combined list, same as today).
+
+    A job with a null/missing ``posted_date`` can't be placed in any day
+    window — it gets its own separate no-date bucket query so it isn't
+    silently dropped.
+
+    Retention purging happens at ingest-end, not continuously (see
+    ``retention_days``'s own docstring in config.py), so a job whose
+    ``posted_date`` predates the retention window can genuinely still be
+    sitting in the index between ingest runs — confirmed directly against
+    the real corpus (326 such stragglers found in one check, not a rare
+    edge case). Those get their own catch-all "older than the oldest
+    window" bucket for the same reason the no-date bucket exists: silently
+    dropping real jobs is worse than one extra query.
+    """
+    now = dt.datetime.now(dt.UTC)
+    oldest = now - dt.timedelta(days=retention_days)
+    # Day boundaries as [start, end) pairs covering the retention window,
+    # oldest first. retention_days=60 -> 60 windows; each currently averages
+    # corpus_size/60 rows, far under the cap even at 10x today's corpus.
+    windows: list[tuple[dt.datetime, dt.datetime]] = []
+    day_start = dt.datetime(oldest.year, oldest.month, oldest.day, tzinfo=dt.UTC)
+    end_of_today = dt.datetime(now.year, now.month, now.day, tzinfo=dt.UTC) + dt.timedelta(days=1)
+    while day_start < end_of_today:
+        windows.append((day_start, day_start + dt.timedelta(days=1)))
+        day_start += dt.timedelta(days=1)
+
+    _NO_DATE_BUCKET = "no_date"
+    _STALE_BUCKET = "stale"
+
+    def _fetch_window(window: tuple[dt.datetime, dt.datetime] | str) -> list[Any]:
+        if window == _NO_DATE_BUCKET:
+            date_clause = Filter.by_property("posted_date").is_none(True)
+        elif window == _STALE_BUCKET:
+            date_clause = Filter.by_property("posted_date").less_than(day_start_for_windows)
+        else:
+            date_clause = (
+                Filter.by_property("posted_date").greater_or_equal(window[0])
+                & Filter.by_property("posted_date").less_than(window[1])
+            )
+        combined_filter = date_clause if filters is None else (filters & date_clause)
+        result = collection.query.fetch_objects(
+            filters=combined_filter,
+            limit=_CHUNK_WINDOW_LIMIT,
+            return_properties=["job_id", "posted_date", "salary_max"],
+        )
+        return list(result.objects)
+
+    day_start_for_windows = windows[0][0]  # the oldest window's start, for the stale-bucket cutoff
+    tasks: list[tuple[dt.datetime, dt.datetime] | str] = [*windows, _NO_DATE_BUCKET, _STALE_BUCKET]
+    with ThreadPoolExecutor(max_workers=min(_CHUNK_FETCH_WORKERS, len(tasks))) as pool:
+        results = list(pool.map(_fetch_window, tasks))
+    return [obj for chunk in results for obj in chunk]
+
+
+# ---------------------------------------------------------------------------
 # Main search executor
 # ---------------------------------------------------------------------------
 
