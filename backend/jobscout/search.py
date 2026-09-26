@@ -8,6 +8,8 @@ and a hybrid (BM25 + vector) query is assembled and executed.
 from __future__ import annotations
 
 import datetime as dt
+import enum
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -17,6 +19,8 @@ from jobscout.embed import embed_query
 from jobscout.models import GHOST_STALE_DAYS, Job, JobsResponse
 from jobscout.source_intelligence import CURATED_SOURCES, GOVERNMENT_SOURCES, PRIMARY_SOURCES
 from jobscout.store import COLLECTION_NAME, WeaviateStore, _props_to_job
+
+log = logging.getLogger(__name__)
 
 # Must match `QUERY_MAXIMUM_RESULTS` in docker-compose.yml — Weaviate's hard
 # server-side cap on any single query's result count. A single
@@ -361,9 +365,14 @@ def _fetch_facets(
 # Not called from anywhere in this module yet. execute_search's no-query
 # branch still does the single fetch_objects(limit=_WEAVIATE_MAX_RESULTS)
 # call, unchanged, live, tested. This function is the long-term replacement
-# for that call once validated — swap it in deliberately (one line), not as
-# a side effect of touching this file. Until then both code paths exist;
-# only the old one runs.
+# for that call once validated. Wiring it in is NOT the one-line swap an
+# earlier version of this comment claimed (caught in multi-lens review):
+# execute_search's no-query branch reads `light.objects` off a single
+# fetch_objects response (this returns a plain merged list instead),
+# doesn't have `retention_days` in scope (settings isn't imported in this
+# module at all yet), and drops the `total`-based limit sizing that branch
+# currently does. Real wiring is a small diff, not a one-liner — until then
+# both code paths exist; only the old one runs.
 #
 # Retention purges postings older than settings.retention_days (60), so the
 # WHOLE corpus always lives inside a fixed window — chunking by day keeps
@@ -372,6 +381,15 @@ def _fetch_facets(
 # as the corpus scales past what a single fetch_objects call could ever
 # return. That's the property Option A (a bigger hardcoded cap) doesn't
 # have: A needs raising again at some future corpus size; this doesn't.
+#
+# Honest cost of that property (multi-lens review, optimization lens): this
+# trades 1 network round-trip for ~retention_days+3, bounded to
+# _CHUNK_FETCH_WORKERS concurrent — at today's/near-term corpus size (well
+# under the cap this exists to solve) that's a small but real added latency
+# on every no-query browse hit, paid for a benefit (no future cap-raise
+# ever needed) that mostly matters at 10x+ scale. Worth remeasuring against
+# the live corpus right before wiring this in, not assuming today's numbers
+# still hold.
 
 _CHUNK_FETCH_WORKERS = 16  # bounded so a huge date span can't open too many threads at once
 
@@ -419,8 +437,10 @@ def _light_fetch_chunked(
     now = dt.datetime.now(dt.UTC)
     oldest = now - dt.timedelta(days=retention_days)
     # Day boundaries as [start, end) pairs covering the retention window,
-    # oldest first. retention_days=60 -> 60 windows; each currently averages
-    # corpus_size/60 rows, far under the cap even at 10x today's corpus.
+    # oldest first. Flooring `oldest` down to midnight always adds one
+    # boundary day (verified directly, not time-of-day dependent), so
+    # retention_days=60 -> 61 windows; each currently averages
+    # corpus_size/61 rows, far under the cap even at 10x today's corpus.
     windows: list[tuple[dt.datetime, dt.datetime]] = []
     day_start = dt.datetime(oldest.year, oldest.month, oldest.day, tzinfo=dt.UTC)
     end_of_today = dt.datetime(now.year, now.month, now.day, tzinfo=dt.UTC) + dt.timedelta(days=1)
@@ -428,13 +448,25 @@ def _light_fetch_chunked(
         windows.append((day_start, day_start + dt.timedelta(days=1)))
         day_start += dt.timedelta(days=1)
 
-    _NO_DATE_BUCKET = "no_date"
-    _STALE_BUCKET = "stale"
+    class _Bucket(enum.Enum):
+        """Real sentinels instead of bare strings (multi-lens review,
+        updates/upgrades lens): a plain `str` union with a date-tuple lets
+        any typo'd string fall through to the `else` branch below and get
+        `window[0]`/`window[1]`-indexed as if it were a tuple — wrong,
+        non-crashing filter, silently wrong data. An enum member can never
+        satisfy the `isinstance(window, tuple)` check by accident, so a
+        mismatched case is a bug caught at the `else` branch's own indexing
+        error, not a silent wrong filter."""
 
-    def _fetch_window(window: tuple[dt.datetime, dt.datetime] | str) -> list[Any]:
-        if window == _NO_DATE_BUCKET:
+        NO_DATE = enum.auto()
+        STALE = enum.auto()
+
+    Window = tuple[dt.datetime, dt.datetime] | _Bucket
+
+    def _fetch_window(window: Window) -> list[Any]:
+        if window is _Bucket.NO_DATE:
             date_clause = Filter.by_property("posted_date").is_none(True)
-        elif window == _STALE_BUCKET:
+        elif window is _Bucket.STALE:
             date_clause = Filter.by_property("posted_date").less_than(day_start_for_windows)
         else:
             date_clause = (
@@ -442,15 +474,26 @@ def _light_fetch_chunked(
                 & Filter.by_property("posted_date").less_than(window[1])
             )
         combined_filter = date_clause if filters is None else (filters & date_clause)
-        result = collection.query.fetch_objects(
-            filters=combined_filter,
-            limit=_CHUNK_WINDOW_LIMIT,
-            return_properties=["job_id", "posted_date", "salary_max"],
-        )
+        try:
+            result = collection.query.fetch_objects(
+                filters=combined_filter,
+                limit=_CHUNK_WINDOW_LIMIT,
+                return_properties=["job_id", "posted_date", "salary_max"],
+            )
+        except Exception:
+            # Multi-lens review (bug-hunt + fixes-needed + QA lenses, all
+            # independently): matches _fetch_one_facet's best-effort
+            # pattern just above in this file — one window's transient
+            # failure (network blip, Weaviate timeout) must not crash all
+            # ~retention_days+3 concurrent calls and lose every OTHER
+            # window's real results. Logged loud (not silent) so a repeated
+            # failure is visible in practice, not just theoretically safe.
+            log.warning("chunked_fetch_window_failed window=%r", window, exc_info=True)
+            return []
         return list(result.objects)
 
     day_start_for_windows = windows[0][0]  # the oldest window's start, for the stale-bucket cutoff
-    tasks: list[tuple[dt.datetime, dt.datetime] | str] = [*windows, _NO_DATE_BUCKET, _STALE_BUCKET]
+    tasks: list[Window] = [*windows, _Bucket.NO_DATE, _Bucket.STALE]
     with ThreadPoolExecutor(max_workers=min(_CHUNK_FETCH_WORKERS, len(tasks))) as pool:
         results = list(pool.map(_fetch_window, tasks))
     return [obj for chunk in results for obj in chunk]

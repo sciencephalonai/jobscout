@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from weaviate.collections.classes.filters import _Operator
+
 import jobscout.search as search
 
 
@@ -91,3 +93,61 @@ def test_chunked_fetch_no_filters_still_applies_date_bound_only():
     result = search._light_fetch_chunked(coll, filters=None, retention_days=1)
     assert len(coll.calls) == 4
     assert len(result) == 4
+
+
+def test_chunked_fetch_routes_each_window_to_the_right_filter_clause():
+    """Multi-lens review (QA lens): the previous tests only checked call
+    COUNTS, never which filter clause each call actually received — a bug
+    that mis-routed a window to the wrong branch would have passed all of
+    them. With filters=None, `combined_filter` is the real (unwrapped)
+    weaviate Filter object, so its real operator type is inspectable."""
+    coll = _RecordingCollection()
+    search._light_fetch_chunked(coll, filters=None, retention_days=1)
+
+    is_null = [f for f in coll.calls if getattr(f, "operator", None) == _Operator.IS_NULL]
+    less_than_only = [f for f in coll.calls if getattr(f, "operator", None) == _Operator.LESS_THAN]
+    compound = [f for f in coll.calls if getattr(f, "operator", None) == _Operator.AND]  # day-window _FilterAnd
+
+    assert len(is_null) == 1  # exactly the no-date bucket
+    assert len(less_than_only) == 1  # exactly the stale bucket (a bare less_than, not ANDed)
+    assert len(compound) == 2  # the 2 day-windows (retention_days=1), each a range AND
+
+
+def test_chunked_fetch_isolates_one_window_failure():
+    """One window's transient failure must not lose every OTHER window's
+    real results — matches _fetch_one_facet's best-effort pattern. Without
+    the try/except this raises out of `_light_fetch_chunked` entirely and
+    every window's results (not just the failing one) are lost.
+
+    Fails deterministically by filter identity (the no-date bucket's
+    IS_NULL clause), not by call order/count — concurrent threads give no
+    guarantee which task's fetch_objects call actually runs first, so an
+    order-based trigger would make this test flaky."""
+
+    class _FlakyCollection(_RecordingCollection):
+        class _Query(_RecordingCollection._Query):
+            def fetch_objects(self, *, filters: Any, limit: int, return_properties: list[str]) -> _FakeResult:
+                self._outer.calls.append(filters)
+                if getattr(filters, "operator", None) == _Operator.IS_NULL:
+                    raise RuntimeError("simulated transient Weaviate failure")
+                return _FakeResult([_FakeObj(f"job-{len(self._outer.calls)}")])
+
+        @property
+        def query(self) -> _FlakyCollection._Query:
+            return _FlakyCollection._Query(self)
+
+    coll = _FlakyCollection()
+    result = search._light_fetch_chunked(coll, filters=None, retention_days=1)
+    # retention_days=1 -> 4 tasks; the no-date bucket fails and contributes
+    # nothing, the other 3 still return their fake job each.
+    assert len(coll.calls) == 4
+    assert len(result) == 3
+
+
+def test_chunked_fetch_retention_days_zero_produces_at_least_one_window():
+    """Boundary value: retention_days=0 must not produce zero windows (which
+    would make `windows[0][0]` — the stale-bucket cutoff — raise IndexError)."""
+    coll = _RecordingCollection()
+    result = search._light_fetch_chunked(coll, filters=None, retention_days=0)
+    assert len(coll.calls) >= 3  # at least 1 day-window + no-date + stale
+    assert len(result) == len(coll.calls)
