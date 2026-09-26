@@ -382,14 +382,16 @@ def _fetch_facets(
 # return. That's the property Option A (a bigger hardcoded cap) doesn't
 # have: A needs raising again at some future corpus size; this doesn't.
 #
-# Honest cost of that property (multi-lens review, optimization lens): this
-# trades 1 network round-trip for ~retention_days+3, bounded to
-# _CHUNK_FETCH_WORKERS concurrent — at today's/near-term corpus size (well
-# under the cap this exists to solve) that's a small but real added latency
-# on every no-query browse hit, paid for a benefit (no future cap-raise
-# ever needed) that mostly matters at 10x+ scale. Worth remeasuring against
-# the live corpus right before wiring this in, not assuming today's numbers
-# still hold.
+# Cost, MEASURED directly against the live corpus (~2,400 jobs), not just
+# reasoned about: a single fetch_objects(limit=100_000) took 0.715s; three
+# back-to-back _light_fetch_chunked runs took 0.356s/0.448s/0.335s — this
+# function was FASTER, not slower, contradicting an earlier (theoretical,
+# never-measured) claim here that more round-trips must mean added latency.
+# Weaviate runs on localhost via docker-compose, so per-round-trip network
+# cost is near-zero, and many small concurrent queries apparently beat one
+# large-limit scan in Weaviate's own query planner. This may not hold on a
+# remote/higher-latency Weaviate deployment — remeasure in that case rather
+# than trusting either number blindly.
 
 _CHUNK_FETCH_WORKERS = 16  # bounded so a huge date span can't open too many threads at once
 
