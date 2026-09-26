@@ -119,6 +119,16 @@ sources:
       type: for_profit
     - token: polyai
       type: for_profit
+    - token: block
+      type: for_profit
+    - token: janestreet
+      type: for_profit
+    - token: yext
+      type: for_profit
+    - token: map
+      type: for_profit
+    - token: togetherai
+      type: for_profit
   lever:
     companies:
     - token: finn
@@ -166,6 +176,8 @@ sources:
     - token: waveapps
       type: for_profit
     - token: unusual
+      type: for_profit
+    - token: AIFund
       type: for_profit
   ashby:
     companies:
@@ -276,6 +288,8 @@ sources:
     - token: duck-duck-go
       type: for_profit
     - token: Citizen
+      type: for_profit
+    - token: zefr
       type: for_profit
   rippling:
     companies:
@@ -513,6 +527,16 @@ sources:
       site: External
       type: university
       name: Western Governors University
+    - tenant: ms
+      region: wd5
+      site: External
+      type: for_profit
+      name: Morgan Stanley
+    - tenant: wustl
+      region: wd1
+      site: External
+      type: university
+      name: Washington University in St. Louis
   smartrecruiters:
     companies:
     - token: Wish
