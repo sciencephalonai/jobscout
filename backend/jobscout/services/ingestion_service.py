@@ -380,7 +380,10 @@ def _embed_and_upsert(
         return _per_job_fallback_embed(jobs, _upsert, log_prefix)
 
     n_ok = n_fail = 0
+    pace = settings.ingest_write_pace_seconds
     for job, vector in zip(jobs, vectors, strict=True):
+        if pace and n_ok:  # no sleep before the first write in a batch
+            time.sleep(pace)
         try:
             _upsert(job, vector)
         except Exception:

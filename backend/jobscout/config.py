@@ -69,6 +69,17 @@ class Settings(BaseSettings):
     # is 200s+ before any of them are visible, dwarfing the (already
     # parallelized) fetch phase and the (already batched) embed phase.
     enrich_workers: int = 8
+    # Round 10: confirmed directly that concurrent user-facing reads queue up
+    # behind ingestion's Weaviate write traffic during an active refresh (5
+    # concurrent /api/jobs calls all finished in lockstep at ~6.8s during a
+    # refresh, vs instant for a Weaviate-free endpoint at the same time) —
+    # the single shared Weaviate instance gets saturated by back-to-back
+    # writes with no gaps. Writes are already sequential (no thread pool to
+    # throttle there), so the lever is pacing: a small sleep between each
+    # upsert leaves Weaviate room to interleave a concurrent read instead of
+    # processing the whole write burst uninterrupted. 0 disables (legacy,
+    # fastest-possible ingestion, worst read responsiveness during a run).
+    ingest_write_pace_seconds: float = 0.05
     # First-run seed: when the index is empty and an embedding key is present, run
     # ONE bounded background ingest over the fastest keyless sources so a fresh
     # deployment isn't empty. Runs once (a persisted marker prevents repeats).
