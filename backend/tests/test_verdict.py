@@ -820,3 +820,49 @@ def test_defense_prime_rejected_even_with_keyword_free_description() -> None:
                                       needs_sponsorship=True,
                                       target_titles=["software engineer"]))
         assert verdict.verdict == "reject", company
+
+
+# ── Pay floor (jobleft-inspired slice) ──────────────────────────────────────
+
+def test_below_pay_floor_is_flagged_not_rejected() -> None:
+    """Flag, not hard-reject — matches this codebase's uncertainty philosophy,
+    unlike jobleft's hard block (see verdict.py's comment on the check)."""
+    v = score(
+        _job(salary_max=80_000, salary_currency="USD"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert any("pay tops out" in r.lower() for r in v.red_flags)
+    assert v.verdict != "reject"
+
+
+def test_pay_at_or_above_floor_is_not_flagged() -> None:
+    v = score(
+        _job(salary_max=150_000, salary_currency="USD"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_missing_pay_data_is_not_flagged() -> None:
+    """Silence about pay isn't evidence the job fails the floor — no salary
+    data at all should never be penalized, only a stated number below it."""
+    v = score(
+        _job(salary_max=None, salary_min=None),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_non_usd_pay_is_not_compared() -> None:
+    v = score(
+        _job(salary_max=80_000, salary_currency="EUR"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_no_pay_preference_never_flags() -> None:
+    """Default (None) — every existing profile before this slice — must
+    behave identically to before the swap: no flag, ever."""
+    v = score(_job(salary_max=50_000, salary_currency="USD"), _profile())
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)

@@ -465,6 +465,15 @@ class UserProfile(BaseModel):
     remote_preference: Literal["remote", "hybrid", "onsite", "any"] = "any"
     countries: list[str] = ["us"]            # generic — not hardcoded to the US
     prefer_cap_exempt: bool = False          # sort weight, not a hard filter
+    # jobleft-inspired slice (packages/match/src/score.ts::evaluateDealBreakers,
+    # its `minAnnualPayUsd` preference): a pay floor, USD/year. None = no
+    # preference (today's default for every existing profile — backward
+    # compatible, no migration needed). Read by verdict.py's new pay check;
+    # a job whose max pay is stated and below this floor gets a red flag
+    # (matches this codebase's flag-not-reject-on-uncertainty philosophy —
+    # jobleft hard-blocks; JobScout doesn't hard-reject on pay because salary
+    # fields are frequently missing/unreliable in scraped postings).
+    min_annual_pay_usd: int | None = None
     skills: list[str] = []                   # from resume; powers fit score + keyword-gap
     interests: list[str] = []
     # Personal deep-match steering (rendered into the deep-match LLM prompt;

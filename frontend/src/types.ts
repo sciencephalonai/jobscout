@@ -80,6 +80,7 @@ export interface Profile {
   remote_preference: 'remote' | 'hybrid' | 'onsite' | 'any'
   countries: string[]
   prefer_cap_exempt: boolean
+  min_annual_pay_usd: number | null
   excluded_companies: string[]
   // Deep-match steering: rendered into the deep-match LLM prompt (empty = no rules).
   avoid_role_types: string[]
