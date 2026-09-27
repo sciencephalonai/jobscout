@@ -26,7 +26,7 @@ from typing import Literal
 from jobscout.eligibility import detect_defense_domain, extract_work_authorization_evidence
 from jobscout.models import Job, UserProfile, Verdict
 from jobscout.normalize import is_us_job
-from jobscout.skills import profile_skills_mentioned_in_text, skills_overlap
+from jobscout.skills import profile_skills_mentioned_in_text, skill_coverage_with_related
 
 # Seniority ordering — lower index is more junior. Used for proximity scoring
 # and the seniority ceiling.
@@ -380,6 +380,16 @@ def _skill_score(job: Job, profile: UserProfile) -> tuple[float, list[str], list
     skill inventory. Truthfulness rule preserved: a skill is matched only if the
     resume genuinely supports it; the rest are gaps. Tiny job-skill lists (<3) are
     damped toward neutral so a single lucky match can't fake a perfect score.
+
+    Swapped from the binary skills_overlap() to skill_coverage_with_related()
+    (jobleft-inspired slice, validated standalone first — see skills.py) after
+    live-verifying it produces the same result on every case skills_overlap did
+    (an exact/implied match still scores 1.0, a total gap still scores 0) and
+    additionally gives half credit for a REAL adjacent skill (pytorch on a
+    tensorflow-only JD) instead of a full gap. `related` skills are folded into
+    `matched` for display — they're genuine partial evidence, not a plain gap —
+    but the coverage MATH still only gives them half weight, so the fraction
+    itself doesn't silently inflate.
     """
     job_skills = [s for s in (job.skills or []) if s]
     profile_skills = [s for s in (profile.skills or []) if s]
@@ -395,12 +405,14 @@ def _skill_score(job: Job, profile: UserProfile) -> tuple[float, list[str], list
     if not job_skills or not profile_skills:
         return 0.5, [], sorted({s.strip() for s in job_skills})[:8]  # nothing to compare → neutral
 
-    matched, gaps = skills_overlap(job_skills, profile_skills)
-    coverage = len(matched) / len(job_skills)
-    # Damp confidence when the job lists very few skills (noisy denominator).
+    coverage, matched, gaps, related = skill_coverage_with_related(job_skills, profile_skills)
+    # Damp confidence when the job lists very few skills (noisy denominator) —
+    # same rule as before the swap, applied to the (now partial-credit-aware)
+    # coverage fraction.
     if len(job_skills) < 3:
         coverage = 0.5 + (coverage - 0.5) * (len(job_skills) / 3)
-    return coverage, matched[:12], gaps[:8]
+    matched_display = [*matched, *(f"{jd} (via {pf})" for jd, pf in related)]
+    return coverage, matched_display[:12], gaps[:8]
 
 
 def _interest_score(job: Job, profile: UserProfile) -> float:
@@ -715,6 +727,20 @@ def score(job: Job, profile: UserProfile, semantic: float | None = None) -> Verd
         else:
             red_flags.append("Sponsorship not stated - verify before applying")
             force_flag = True
+    if profile.min_annual_pay_usd and profile.min_annual_pay_usd > 0:
+        # jobleft-inspired slice (score.ts::evaluateDealBreakers's pay check).
+        # Flag, not hard-reject — this codebase's convention is to flag on
+        # uncertainty rather than block, and scraped salary fields are
+        # frequently missing/wrong; jobleft can afford a hard block because
+        # its postings are read straight from the employer's own board.
+        # Only fires when we actually have a number to compare — silence
+        # (job.salary_max is None) says nothing about whether the job clears
+        # the floor, so it stays unflagged rather than penalized for missing data.
+        top_pay = job.salary_max or job.salary_min
+        if top_pay is not None and (job.salary_currency or "USD") == "USD" and top_pay < profile.min_annual_pay_usd:
+            red_flags.append(
+                f"Pay tops out at ${top_pay:,.0f}, below your ${profile.min_annual_pay_usd:,} minimum"
+            )
     if borderline_yoe and effective_yoe_min is not None:
         red_flags.append(f"Slightly above target YoE ({effective_yoe_min})")
         force_flag = True
