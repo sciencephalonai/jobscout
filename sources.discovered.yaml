@@ -129,6 +129,24 @@ sources:
       type: for_profit
     - token: togetherai
       type: for_profit
+    - token: coreweave
+      type: for_profit
+    - token: machindustries
+      type: for_profit
+    - token: andurilindustries
+      type: for_profit
+    - token: vercel
+      type: for_profit
+    - token: garnerhealth
+      type: for_profit
+    - token: accordion
+      type: for_profit
+    - token: rithum
+      type: for_profit
+    - token: socket
+      type: for_profit
+    - token: instalilyai
+      type: for_profit
   lever:
     companies:
     - token: finn
@@ -178,6 +196,10 @@ sources:
     - token: unusual
       type: for_profit
     - token: AIFund
+      type: for_profit
+    - token: goodleap
+      type: for_profit
+    - token: skyways
       type: for_profit
   ashby:
     companies:
@@ -290,6 +312,8 @@ sources:
     - token: Citizen
       type: for_profit
     - token: zefr
+      type: for_profit
+    - token: embedding-vc
       type: for_profit
   rippling:
     companies:
