@@ -66,7 +66,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [noProfileTipDismissed, setNoProfileTipDismissed] = useState(false)
   const [showOnlyNew, setShowOnlyNew] = useState(false)
-  const { activeProfileId } = useActiveProfile()
+  const { activeProfileId, profileResolved } = useActiveProfile()
   const createSaved = useCreateSavedSearch()
   const deepTopN = useDeepMatchTopN()
   const lastSeen = useLastSeen(forYou ? activeProfileId : null)
@@ -136,7 +136,14 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     profile_id: activeProfileId ?? undefined,
   }
   const { data, isLoading, isFetching, isError, error } = useJobs(effectiveFilters, {
-    enabled: !missingProfile,
+    // Slice fix (jobleft-review round): don't fire until profile resolution
+    // has actually settled. On a first-ever visit activeProfileId briefly
+    // reads null before GET /api/profiles resolves — that's indistinguishable
+    // from a real "no profile" without profileResolved, so the old
+    // `enabled: !missingProfile` gate fired once with no profile_id, got
+    // aborted, and refired once the real id landed. Gating on
+    // profileResolved too means exactly one request, ever, per filter change.
+    enabled: !missingProfile && profileResolved,
     // Keep the previous list on screen while a filter/sort change refetches —
     // a cold spinner on every pill click reads as "slow" even when it isn't.
     keepPreviousData: true,

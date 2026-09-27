@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from jobscout.skills import (
     canonicalize,
     profile_skills_mentioned_in_text,
@@ -119,3 +121,42 @@ def test_new_umbrella_implications_and_aliases():
     # unrelated umbrella terms are still honest gaps
     matched, gaps = skills_overlap(["kubernetes", "mlops"], ["pandas"])
     assert "kubernetes" in gaps
+
+
+def test_skill_coverage_with_related_gives_half_credit_for_adjacent_skills():
+    """jobleft-inspired slice: pytorch profile against a tensorflow-only JD
+    requirement should be a RELATED half-credit, not a full gap (skills_overlap's
+    binary result) and not a full match (that would erase real evidence a
+    candidate should still see)."""
+    from jobscout.skills import skill_coverage_with_related
+
+    coverage, matched, gaps, related = skill_coverage_with_related(
+        ["tensorflow"], ["pytorch"]
+    )
+    assert matched == []
+    assert gaps == []
+    assert related == [("tensorflow", "pytorch")]
+    assert coverage == 0.5
+
+
+def test_skill_coverage_with_related_mixes_full_related_and_gap():
+    from jobscout.skills import skill_coverage_with_related
+
+    coverage, matched, gaps, related = skill_coverage_with_related(
+        ["python", "tensorflow", "kubernetes"], ["python", "pytorch"]
+    )
+    assert matched == ["python"]
+    assert related == [("tensorflow", "pytorch")]
+    assert gaps == ["kubernetes"]
+    # 1.0 (python) + 0.5 (tensorflow related) + 0 (kubernetes gap) over 3 skills
+    assert coverage == pytest.approx(0.5)
+
+
+def test_skill_coverage_with_related_no_job_skills_matches_neutral_default():
+    """Same neutral-default convention as skills_overlap/`_skill_score`'s
+    caller (verdict.py) when there's nothing to compare — 0.5, not 0 or 1."""
+    from jobscout.skills import skill_coverage_with_related
+
+    coverage, matched, gaps, related = skill_coverage_with_related([], ["python"])
+    assert coverage == 0.5
+    assert matched == gaps == related == []

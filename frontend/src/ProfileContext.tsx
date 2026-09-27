@@ -9,11 +9,23 @@ import { useProfiles } from './api/client'
 interface ProfileCtx {
   activeProfileId: string | null
   setActiveProfileId: (id: string | null) => void
+  // False only on a genuinely fresh session (empty localStorage) until
+  // GET /api/profiles resolves and the first profile is picked. On a
+  // returning visit activeProfileId is already known synchronously from
+  // localStorage, so this is true from the first render — no wait there.
+  // A consumer that fires a profile-scoped query (App.tsx's useJobs) should
+  // gate on this, not on activeProfileId alone: activeProfileId===null is a
+  // REAL value once resolved ("no profile"), indistinguishable from
+  // "haven't figured it out yet" without this flag — that ambiguity is what
+  // caused the abort-and-refire race on first visit (query fires once with
+  // no profile, aborts, refires once the real profile lands).
+  profileResolved: boolean
 }
 
 const Ctx = createContext<ProfileCtx>({
   activeProfileId: null,
   setActiveProfileId: () => {},
+  profileResolved: false,
 })
 
 const KEY = 'jobscout.activeProfileId'
@@ -29,6 +41,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [explicitlyNone, setExplicitlyNone] = useState(
     () => localStorage.getItem(KEY) === EXPLICIT_NONE,
   )
+  // Known synchronously (no async wait needed) whenever localStorage already
+  // had a stored preference — the common returning-visit case. Only a truly
+  // empty KEY (first-ever visit) needs to wait on profilesLoaded below.
+  const [profileResolved, setProfileResolved] = useState(
+    () => localStorage.getItem(KEY) !== null,
+  )
   const { data: profiles, isSuccess: profilesLoaded } = useProfiles()
 
   // First run should be useful without another hidden setup step: select the first
@@ -43,11 +61,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         setActive(firstProfileId)
         setExplicitlyNone(false)
       }
+      setProfileResolved(true)
       return
     }
     if (!explicitlyNone && firstProfileId) {
       setActive(firstProfileId)
     }
+    setProfileResolved(true)
   }, [activeProfileId, explicitlyNone, profiles, profilesLoaded])
 
   useEffect(() => {
@@ -62,7 +82,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <Ctx.Provider value={{ activeProfileId, setActiveProfileId }}>
+    <Ctx.Provider value={{ activeProfileId, setActiveProfileId, profileResolved }}>
       {children}
     </Ctx.Provider>
   )
