@@ -81,6 +81,7 @@ class RelationalStore(Protocol):
     # Tailored catalog
     def upsert_tailored(self, record: TailoredResumeRecord) -> TailoredResumeRecord: ...
     def list_tailored(self, profile_id: str) -> list[TailoredResumeRecord]: ...
+    def get_tailored(self, profile_id: str, job_id: str) -> TailoredResumeRecord | None: ...
     # Deep-match cache
     def get_deep_match(
         self, job_id: str, profile_id: str, fingerprint: str
@@ -827,6 +828,20 @@ class DuckDBRelationalStore:
             [profile_id],
         ).fetchall()
         return [TailoredResumeRecord.model_validate_json(r[0]) for r in rows]
+
+    def get_tailored(self, profile_id: str, job_id: str) -> TailoredResumeRecord | None:
+        """Return the one tailored-resume record for this (profile, job) pair,
+        or None. jobleft-inspired slice: lets a caller short-circuit re-calling
+        the tailoring LLM when a build for this exact fingerprint already
+        exists — mirrors get_deep_match's fingerprint-cache pattern below,
+        which the tailor endpoint already had for its deep-match sub-call but
+        not for the (more expensive, structured-selection) tailoring call
+        itself."""
+        row = self._conn.execute(
+            "SELECT data FROM tailored_resumes WHERE profile_id = ? AND job_id = ?",
+            [profile_id, job_id],
+        ).fetchone()
+        return TailoredResumeRecord.model_validate_json(row[0]) if row else None
 
     # ------------------------------------------------------------------
     # Deep-match result persistence (never re-bill the same job+profile)

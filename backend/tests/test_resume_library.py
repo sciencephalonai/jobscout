@@ -359,3 +359,28 @@ def test_profile_fits_unknown_job_404(client):  # noqa: ANN001
 
 def test_profile_fits_empty_without_profiles(client):  # noqa: ANN001
     assert client.get("/api/jobs/j1/profile-fits").json()["fits"] == []
+
+
+def test_get_tailored_returns_the_one_record_or_none(client):  # noqa: ANN001
+    """jobleft-inspired slice: get_tailored is the lookup the tailor endpoint
+    uses to skip re-calling the tailoring LLM when a build for the current
+    fingerprint already exists."""
+    from jobscout.deep_match import deep_match_fingerprint
+    from jobscout.models import TailoredResumeRecord, UserProfile
+
+    store = client.app.state.relational_store
+    job = client.app.state.weaviate_store.get_by_id("j1")
+    profile = UserProfile(label="p", resume_text="Resume text. " * 20)
+    store.upsert_profile(profile)
+
+    assert store.get_tailored(profile.id, "j1") is None  # nothing built yet
+
+    store.upsert_tailored(TailoredResumeRecord(
+        profile_id=profile.id, job_id="j1", company="Acme", title="DE",
+        filename="Owner_Acme_DE_Resume.docx",
+        fingerprint=deep_match_fingerprint(job, profile),
+    ))
+    got = store.get_tailored(profile.id, "j1")
+    assert got is not None
+    assert got.filename == "Owner_Acme_DE_Resume.docx"
+    assert store.get_tailored(profile.id, "some-other-job") is None

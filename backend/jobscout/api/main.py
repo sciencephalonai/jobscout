@@ -2080,6 +2080,27 @@ async def tailor_profile_resume(
     if should_skip and not force:
         return {"built": False, "gate": gate}
 
+    # jobleft-inspired slice: skip the tailoring LLM call entirely when an
+    # up-to-date build already exists for this exact (profile, resume, job)
+    # fingerprint — same cache-key idea as compute_deep_match's fingerprint
+    # cache above, which this endpoint already benefits from for its
+    # deep-match sub-call but never had for the tailoring call itself, the
+    # more expensive of the two. A cache hit can't return `notes`/`warnings`/
+    # `provider`/`model` (TailoredResumeRecord doesn't store them, only the
+    # filename) — an honest, minor UX gap traded for zero repeat LLM cost on
+    # an unchanged profile+job. `force` always bypasses this, same as it
+    # already bypasses the skip gate above.
+    current_fp = deep_match_fingerprint(job, profile)
+    cached = relational.get_tailored(profile_id, job_id) if not force else None
+    if cached is not None and cached.fingerprint and cached.fingerprint == current_fp:
+        return {
+            "built": True,
+            "gate": gate,
+            "filename": cached.filename,
+            "cached": True,
+            "download_url": f"/api/profiles/{profile_id}/tailored/{job_id}",
+        }
+
     check_quota(relational, current_user_id(request), "tailor")  # dormant unless quota_enforced
     try:
         result = await run_in_threadpool(build_tailored_resume, job, profile)
@@ -2096,7 +2117,7 @@ async def tailor_profile_resume(
         title=job.title or "",
         filename=result.filename,
         recommendation="skip" if should_skip else "build",
-        fingerprint=deep_match_fingerprint(job, profile),
+        fingerprint=current_fp,  # computed once above, reused for the cache check too
     ))
     record_usage(relational, current_user_id(request), "tailor")
     return {
