@@ -25,12 +25,14 @@ import {
   TextT,
   Trash,
   UserCircle,
+  Users,
 } from '@phosphor-icons/react'
 import type { Profile, ResumeSection } from '../types'
 import {
   useAttachProfileResume,
   useStructureProfile,
   useDeleteProfileById,
+  useImportConnections,
   useProfiles,
   useRenameResume,
   useReparseProfile,
@@ -295,6 +297,8 @@ export default function ProfilePanel() {
   const reparse = useReparseProfile()
   const remove = useDeleteProfileById()
   const attach = useAttachProfileResume()
+  const importConnections = useImportConnections()
+  const connectionsFileRef = useRef<HTMLInputElement>(null)
   const structure = useStructureProfile()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [edit, setEdit] = useState<EditTarget>(null)
@@ -796,6 +800,37 @@ export default function ProfilePanel() {
               onEdit={() => openTags('excluded_companies', 'Excluded companies', 'e.g. Acme Corp')}
             >
               <Chips values={profile.excluded_companies ?? []} empty="None excluded." />
+            </PrefCard>
+
+            <PrefCard
+              icon={<Users size={16} weight="duotone" />}
+              title="LinkedIn connections"
+              subtitle="Re-import to refresh — who you know at each company"
+              onEdit={() => connectionsFileRef.current?.click()}
+            >
+              <input
+                ref={connectionsFileRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) importConnections.mutate({ profileId: profile.id, file })
+                  e.target.value = ''
+                }}
+              />
+              {importConnections.error && <p className="mb-1.5 text-xs text-rose-600">{importConnections.error.message}</p>}
+              {(profile.connections?.length ?? 0) === 0 ? (
+                <p className="text-xs text-slate-400">
+                  None imported. Export "Connections.csv" from LinkedIn (Settings → Data privacy → Get a copy of
+                  your data), then click Edit to upload it — nothing is ever sent or messaged by this tool.
+                </p>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {profile.connections.length} connection{profile.connections.length === 1 ? '' : 's'} across{' '}
+                  {new Set(profile.connections.map((c) => c.company)).size} companies.
+                </p>
+              )}
             </PrefCard>
           </div>
         </div>

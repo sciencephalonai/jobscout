@@ -608,6 +608,29 @@ export function useUploadResume() {
   })
 }
 
+/** jobleft-inspired slice: import a LinkedIn "Connections.csv" export.
+ * Replaces the profile's whole connections list (a re-import is the
+ * expected way to refresh it, not an append) — mirrors the resume-upload
+ * multipart pattern above exactly. */
+export function useImportConnections() {
+  const qc = useQueryClient()
+  return useMutation<{ imported: number }, Error, { profileId: string; file: File }>({
+    mutationFn: async ({ profileId, file }) => {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch(`/api/profiles/${profileId}/connections/import`, { method: 'POST', body: form })
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText)
+        throw new Error(`Import failed (${res.status}): ${text}`)
+      }
+      return res.json() as Promise<{ imported: number }>
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+    },
+  })
+}
+
 /** Switch which resume drives matching. */
 export function useActivateResume() {
   const qc = useQueryClient()

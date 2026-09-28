@@ -389,6 +389,26 @@ class ResumeSection(BaseModel):
     heading: str
     content: str
 
+class Connection(BaseModel):
+    """One row from a LinkedIn "Connections.csv" export (jobleft-inspired
+    slice — its README: "Import the Connections.csv that LinkedIn lets you
+    download. See who you know at each company").
+
+    Deliberately narrow: LinkedIn's export also carries each connection's
+    profile URL and email address, both real PII with no use here (this
+    tool only needs company + a name/title to surface "you know someone at
+    X" — nothing is ever contacted or messaged by this tool, matching
+    jobleft's own "nothing is sent by the app" privacy stance). Those two
+    columns are read from the CSV during import and immediately discarded,
+    never reaching this model or the database.
+    """
+
+    name: str
+    company: str
+    position: str | None = None
+    connected_on: str | None = None            # LinkedIn's own free-text date column
+
+
 class ResumeRecord(BaseModel):
     """One uploaded resume in a profile's library.
 
@@ -481,6 +501,12 @@ class UserProfile(BaseModel):
     avoid_role_types: list[str] = []     # e.g. "pure BI/reporting/dashboards work"
     avoid_domains: list[str] = []        # e.g. "healthcare billing systems"                # user-backed domains/topics; soft retrieval signal
     excluded_companies: list[str] = []
+    # jobleft-inspired slice: imported once via CSV upload (see
+    # /api/profiles/{id}/connections/import), read by connections_at_company()
+    # in verdict.py. Not wired into scoring — a referral is a "go message this
+    # person" signal for the human, not a ranking input a deterministic scorer
+    # should silently weight.
+    connections: list[Connection] = []
     # The full extracted source text is the editable, canonical matching record.
     # It is deliberately not a derived summary, so no resume evidence is lost
     # between upload, profile edits, semantic matching, and deep matching.

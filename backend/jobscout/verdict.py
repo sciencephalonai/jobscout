@@ -20,11 +20,14 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Literal
 
+import dateparser
+
 from jobscout.eligibility import detect_defense_domain, extract_work_authorization_evidence
-from jobscout.models import Job, UserProfile, Verdict
+from jobscout.models import Connection, Job, UserProfile, Verdict
 from jobscout.normalize import is_us_job
 from jobscout.skills import profile_skills_mentioned_in_text, skill_coverage_with_related
 
@@ -253,6 +256,97 @@ def _profile_degree_rank(resume_text: str | None) -> int | None:
     text = _plain_text(resume_text)
     ranks = [rank for rank, pattern in _DEGREE_PATTERNS if pattern.search(text)]
     return max(ranks) if ranks else None
+
+
+def _parse_resume_date(raw: str | None, *, is_end: bool) -> datetime | None:
+    """Parse a freeform resume date string ("May 2024", "August 2024") via
+    ``dateparser`` — the same library/settings ``normalize.parse_posted_date``
+    already uses for job-posted dates, applied here to resume dates instead
+    (a distinct domain: no "posted X ago" relative phrasing to strip, so this
+    is its own small helper rather than a reuse of that function).
+
+    ``PREFER_DAY_OF_MONTH`` differs by which end of a range this is: a start
+    date without a day ("May 2024") should count from day 1 so the role's
+    full month is credited; an end date should count through the LAST day of
+    that month, so a role that ran through "June 2026" isn't shorted by
+    almost a full month relative to one dated "June 30, 2026"."""
+    if not raw or not raw.strip():
+        return None
+    parsed = dateparser.parse(
+        raw.strip(),
+        settings={
+            "RETURN_AS_TIMEZONE_AWARE": True,
+            "TO_TIMEZONE": "UTC",
+            "PREFER_DAY_OF_MONTH": "last" if is_end else "first",
+        },
+    )
+    return parsed.astimezone(UTC) if parsed else None
+
+
+def total_experience_months(profile: UserProfile) -> int | None:
+    """Sum of months across every dated role in the profile's structured
+    resume, or ``None`` if there's no structured work history to compute
+    from (a resume the parser couldn't structure, or none uploaded).
+
+    jobleft-inspired slice (score.ts's ``relevantWork``/``pf.totalMonths``):
+    this data has been sitting on every profile via
+    ``structured_resume.experience[].start_date``/``end_date`` since that
+    model existed, but nothing in the scoring layer ever reads it — YoE
+    gating currently relies entirely on the profile's manually-set
+    ``yoe_max`` ceiling and the job's own stated requirement, never on the
+    candidate's own actual computed experience. NOT called from score() yet
+    — this is the bounded, validate-standalone-first piece of a larger gap
+    (full level/step-down scoring, deferred — see the commit message this
+    landed in for why). Overlapping roles are NOT de-duplicated (summed as
+    given); a resume with concurrent roles would double-count, which this
+    function does not try to detect.
+    """
+    if profile.structured_resume is None or not profile.structured_resume.experience:
+        return None
+    total_days = 0
+    any_dated = False
+    now = datetime.now(UTC)
+    for role in profile.structured_resume.experience:
+        start = _parse_resume_date(role.start_date, is_end=False)
+        if start is None:
+            continue
+        end = now if role.current else _parse_resume_date(role.end_date, is_end=True)
+        if end is None or end < start:
+            continue
+        any_dated = True
+        total_days += (end - start).days
+    return round(total_days / 30.44) if any_dated else None  # 30.44 = average month length
+
+
+_LEGAL_SUFFIX_RE = re.compile(r"\b(inc|llc|llp|ltd|corp|corporation|company|co)\b\.?", re.I)
+
+
+def _company_key(name: str) -> str:
+    """Loose company-name key for the referral cross-reference below — same
+    idea as scripts/sync_h1b_sponsors.py's normalize(), reused here rather
+    than imported (that script's normalize() lives in scripts/, outside the
+    importable jobscout package) so "Google" and "Google LLC" key the same."""
+    cleaned = _LEGAL_SUFFIX_RE.sub("", _norm(name))
+    return re.sub(r"[.,]", "", cleaned).strip()
+
+
+def connections_at_company(profile: UserProfile, company: str | None) -> list[Connection]:
+    """Return the profile's imported LinkedIn connections who work at
+    *company* (loose name match — see :func:`_company_key`).
+
+    jobleft-inspired slice (README: "See who you know at each company, who
+    to message first and why"). Deliberately NOT wired into score()/verdict
+    scoring: a referral is information for the human to act on ("go message
+    this person"), not a ranking signal a deterministic scorer should
+    silently weight into a job's fit score. A caller (e.g. a future API
+    endpoint or UI panel) calls this directly per job when it wants to show
+    "you know N people here.\""""
+    if not company or not profile.connections:
+        return []
+    key = _company_key(company)
+    if not key:
+        return []
+    return [c for c in profile.connections if _company_key(c.company) == key]
 
 
 def _description_yoe_min(description: str | None, resume_text: str | None) -> int | None:

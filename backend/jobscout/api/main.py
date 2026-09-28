@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
+import io
 import json
 import logging
 import re
@@ -51,6 +53,7 @@ from jobscout.logging_config import configure_logging
 from jobscout.models import (
     GHOST_STALE_DAYS,
     Company,
+    Connection,
     Job,
     JobsResponse,
     ResumeRecord,
@@ -1882,6 +1885,69 @@ async def import_applied_jobs(
             unmatched.append(f"{row['company']} — {row['title']}")
 
     return {"rows": len(rows), "marked_applied": matched, "unmatched": unmatched[:20]}
+
+
+@app.post("/api/profiles/{profile_id}/connections/import", tags=["profiles"])
+async def import_connections(
+    profile_id: str, request: Request, file: UploadFile = File(...)
+) -> dict[str, Any]:
+    """Import LinkedIn's "Connections.csv" export (jobleft-inspired slice —
+    its README: "Import the Connections.csv that LinkedIn lets you
+    download. See who you know at each company").
+
+    Only ``Full Name``/``First Name``+``Last Name``, ``Company``, and
+    ``Position`` columns are read; LinkedIn's export also carries each
+    connection's profile URL and email address, real PII with no use here
+    (this tool never contacts anyone — it only shows "you know N people at
+    X" for the human to act on) — those columns are never even parsed into
+    a value, only skipped over. Replaces the profile's whole connections
+    list (a re-import is the expected way to refresh it, not an append).
+
+    LinkedIn's real export has several "Notes:" preamble lines before the
+    actual header row — skip forward to the first row starting with
+    "First Name" (case-insensitive) before handing off to csv.DictReader.
+    """
+    relational: RelationalStore = request.app.state.relational_store
+    profile = relational.get_profile(profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Profile not found.")
+
+    data = await file.read()
+    security_guards.enforce_upload_limits(file, data)  # dormant unless upload_limits_enabled
+    try:
+        text = data.decode("utf-8-sig")  # LinkedIn's export is UTF-8 with a BOM
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Could not decode the file as UTF-8 text.") from exc
+
+    lines = text.splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.strip().lower().startswith("first name")), None,
+    )
+    if header_idx is None:
+        raise HTTPException(
+            status_code=422,
+            detail='Could not find a "First Name" header row — is this a LinkedIn Connections.csv export?',
+        )
+
+    reader = csv.DictReader(io.StringIO("\n".join(lines[header_idx:])))
+    connections: list[Connection] = []
+    for row in reader:
+        company = (row.get("Company") or "").strip()
+        if not company:
+            continue  # no company on this row — nothing to cross-reference against a job
+        first = (row.get("First Name") or "").strip()
+        last = (row.get("Last Name") or "").strip()
+        name = f"{first} {last}".strip() or "Unknown"
+        connections.append(Connection(
+            name=name,
+            company=company,
+            position=(row.get("Position") or "").strip() or None,
+            connected_on=(row.get("Connected On") or "").strip() or None,
+        ))
+
+    profile.connections = connections
+    relational.upsert_profile(profile)
+    return {"imported": len(connections)}
 
 
 @app.post("/api/profiles/{profile_id}/structure", response_model=UserProfile, tags=["profiles"])
