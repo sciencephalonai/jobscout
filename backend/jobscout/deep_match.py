@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 from collections import OrderedDict
 from hashlib import sha256
 from typing import Any
@@ -246,3 +247,73 @@ def _fallback(reason: str) -> dict[str, Any]:
         "summary": f"Deep analysis unavailable: {reason}",
         "cached": False,
     }
+
+
+# ---------------------------------------------------------------------------
+# Narrative audit (jobleft-inspired slice — packages/match/src/narrative.ts's
+# checkNarrative). NOT called from compute_deep_match yet: additive, isolated,
+# validated standalone first before any caller wires it in.
+# ---------------------------------------------------------------------------
+
+_STRONG_WORDS_RE = re.compile(
+    r"\b(strong|excellent|great|perfect|ideal|outstanding|exceptional|top|superb)\s+"
+    r"(fit|match|candidate|alignment)\b", re.I,
+)
+_NEGATED_STRONG_RE = re.compile(
+    r"\b(not|isn'?t|no|hardly)\s+(a\s+)?(strong|excellent|great|perfect|ideal|good)\b", re.I,
+)
+_PROTECTED_TRAIT_RE = re.compile(
+    r"\b(gender|genders|male|female|race|racial|ethnicity|ethnic background|hispanic|"
+    r"latin[oa]|veteran status|veterans?\s+(status|background)|disability|disabilities|"
+    r"disabled|pronouns?|religion|religious|nationality|years?\s+old|sexual orientation|"
+    r"lgbtq\+?)\b", re.I,
+)
+_PERCENT_RE = re.compile(r"\b(\d{1,3})\s?%")
+
+
+def check_deep_match_narrative(result: dict[str, Any]) -> list[str]:
+    """Audit ``result["summary"]`` (the one free-text field an LLM writes in
+    this response) against the SAME response's structured, more-trustworthy
+    fields — ``verdict``/``score``. Returns a list of plain-English issue
+    descriptions (empty = clean).
+
+    jobleft's checkNarrative runs this same class of check on its own
+    AI-written narrative text, against its own deterministic score. The
+    principle: an LLM's free text can drift from or contradict the
+    structured data it's supposed to describe, and nothing catches that
+    automatically unless something is built to. This function is that
+    something — a cheap, deterministic, no-second-LLM-call regex pass, run
+    once per result, not per job at ingest scale.
+
+    Deliberately narrower than jobleft's version: no ``gaps``-presented-as-
+    strengths check (this schema's ``summary`` is one short sentence, not a
+    multi-sentence narrative describing each skill by name the way
+    jobleft's does — there's no per-skill claim to cross-check here), and no
+    cache-key concept (this module already has its own (job_id, profile_id)
+    cache upstream of this function).
+    """
+    summary = result.get("summary") or ""
+    if not summary:
+        return []
+    issues: list[str] = []
+
+    verdict = result.get("verdict")
+    score = result.get("score")
+    if (
+        verdict in ("skip", "borderline")
+        and not _NEGATED_STRONG_RE.search(summary)
+        and _STRONG_WORDS_RE.search(summary)
+    ):
+        issues.append(
+            f'Summary calls this a strong fit ("{summary}") but the verdict is "{verdict}".'
+        )
+
+    for pct_str in _PERCENT_RE.findall(summary):
+        pct = int(pct_str)
+        if isinstance(score, int) and pct != score:
+            issues.append(f'Summary states {pct}%, but the computed score is {score}.')
+
+    if _PROTECTED_TRAIT_RE.search(summary):
+        issues.append(f'Summary mentions a protected trait or identity detail: "{summary}"')
+
+    return issues
