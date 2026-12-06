@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 from jobscout.services.discovered_yaml import append_discovered_entries  # noqa: E402
 from jobscout.services.registry import _existing_source_keys  # noqa: E402
 from jobscout.services.sheet_import import (  # noqa: E402
+    DEFAULT_REVERIFY_SEED,
     ImportCounters,
     ParsedCandidate,
     append_company_seeds,
@@ -44,6 +45,7 @@ from jobscout.services.source_probe import (  # noqa: E402
     load_prescreen_cache,
     make_validation_http_client,
 )
+from jobscout.services.sources_inventory import repo_relative_path  # noqa: E402
 from jobscout.services.staffing_filter import load_staffing_blocklist  # noqa: E402
 
 DEFAULT_CSV = Path("COMBINED_SOURCES.csv")
@@ -63,7 +65,18 @@ def main() -> int:
     ap.add_argument("--discovered", type=Path, default=DISCOVERED)
     ap.add_argument("--seeds", type=Path, default=SEEDS_FILE)
     ap.add_argument("--prescreen", type=Path, default=None, help="probe_prescreen.jsonl — skip dead slugs")
-    ap.add_argument("--reverify-sample", type=int, default=0, help="re-probe N random live prescreen slugs per ATS")
+    ap.add_argument(
+        "--reverify-sample",
+        type=int,
+        default=0,
+        help="re-probe N seeded live-prescreen slugs per ATS (deterministic)",
+    )
+    ap.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_REVERIFY_SEED,
+        help=f"RNG seed for --reverify-sample (default {DEFAULT_REVERIFY_SEED})",
+    )
     ap.add_argument("--workers", type=int, default=4, help="parallel validation probes (1–8)")
     ap.add_argument(
         "--retry-unknown",
@@ -102,7 +115,7 @@ def main() -> int:
     try:
         if args.reverify_sample > 0 and prescreen:
             reverify_report = reverify_prescreen_sample(
-                prescreen, http, per_ats=args.reverify_sample,
+                prescreen, http, per_ats=args.reverify_sample, seed=args.seed,
             )
 
         for _i, row in enumerate(read_sheet_csv(args.csv)):
@@ -179,20 +192,28 @@ def main() -> int:
         "would_add_discovered": result.get("added") if not dry_run else _preview_added(slug_like, workday),
         "detail_rows": len(detail_rows),
         "prescreen_reverify": reverify_report,
+        "csv": repo_relative_path(args.csv, repo_root=REPO_ROOT),
+        "report": repo_relative_path(args.report, repo_root=REPO_ROOT),
+        "cache_dir": repo_relative_path(cache_dir, repo_root=REPO_ROOT),
+        "seed": args.seed,
+        "workers": args.workers,
     }
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    print(f"Report -> {args.report}")
+    args.report.write_text(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, sort_keys=True))
+    print(f"Report -> {repo_relative_path(args.report, repo_root=REPO_ROOT)}")
     return 0
 
 
 def _preview_added(slug_like, workday) -> list[str]:
     added = []
-    for ats, entries in slug_like.items():
-        for e in entries:
+    for ats in sorted(slug_like.keys()):
+        for e in slug_like[ats]:
             added.append(f"{ats}/{e['token']}")
-    for t in workday:
+    for t in sorted(
+        workday,
+        key=lambda x: (str(x.get("tenant") or ""), str(x.get("region") or ""), str(x.get("site") or "")),
+    ):
         added.append(f"workday/{t['tenant']}")
     return added
 

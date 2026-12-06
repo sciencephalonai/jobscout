@@ -109,17 +109,26 @@ def cache_key_for_row(row: SourceSlugRow) -> str:
 
 
 def _row_matches_sources_path(row: ValidationRow, sources_path: Path) -> bool:
-    """Compare paths properly (not ``name in source_file`` substring)."""
+    """Compare paths properly (not ``name in source_file`` substring).
+
+    Accepts repo-relative labels (``sources.yaml``) as well as absolute paths.
+    """
+    row_path = Path(row.source_file)
+    if row_path.name != sources_path.name:
+        return False
+    # Short repo-relative form written into CSV/cache reports.
+    if len(row_path.parts) == 1:
+        return True
     try:
-        row_path = Path(row.source_file)
         if row_path.exists() and sources_path.exists():
             return row_path.resolve() == sources_path.resolve()
     except OSError:
         pass
-    return Path(row.source_file).name == sources_path.name and (
+    return (
         str(sources_path) == row.source_file
         or row.source_file.endswith(str(sources_path))
         or str(sources_path.resolve()) == row.source_file
+        or row_path.as_posix().endswith(sources_path.as_posix())
     )
 
 
@@ -213,6 +222,21 @@ def plan_repairs(rows: list[ValidationRow]) -> dict[str, list[ValidationRow]]:
         ],
         "report_unknown": [r for r in rows if r.class_ == "unknown"],
     }
+
+
+def merge_apply_counts(*count_dicts: dict[str, int]) -> dict[str, int]:
+    """Sum apply counters across files (``removed_dead`` must include both)."""
+    merged: dict[str, int] = {}
+    for d in count_dicts:
+        for key, val in d.items():
+            merged[key] = merged.get(key, 0) + int(val)
+    return merged
+
+
+def validation_row_sort_key(row: ValidationRow) -> tuple[str, str, str, str]:
+    """Stable CSV/report order: ``(ats, slug, region, site)``."""
+    slug = row.slug if row.ats == "smartrecruiters" else row.slug.lower()
+    return (row.ats, slug, row.region or "", row.site or "")
 
 
 def apply_discovered_repairs(

@@ -17,6 +17,26 @@ PROBE_ATS = frozenset({
     "workday",
 })
 
+# Repo root = parents[3] of this file: services → jobscout → backend → repo.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def repo_relative_path(path: Path | str, *, repo_root: Path | None = None) -> str:
+    """Return a repo-relative POSIX path (never an absolute home path).
+
+    Falls back to the basename when *path* is outside the repo.
+    """
+    root = (repo_root or _REPO_ROOT).resolve()
+    p = Path(path)
+    try:
+        resolved = p.resolve()
+    except OSError:
+        resolved = p
+    try:
+        return resolved.relative_to(root).as_posix()
+    except ValueError:
+        return p.name
+
 
 @dataclass(frozen=True)
 class SourceSlugRow:
@@ -105,8 +125,8 @@ def load_merged_cfg_from_paths(
     """Load hand-curated + discovered files separately for reporting."""
     hand = load_yaml_sources(sources_yaml)
     disc = load_yaml_sources(discovered_yaml)
-    rows = list(iter_source_slugs(hand, str(sources_yaml)))
-    rows.extend(iter_source_slugs(disc, str(discovered_yaml)))
+    rows = list(iter_source_slugs(hand, repo_relative_path(sources_yaml)))
+    rows.extend(iter_source_slugs(disc, repo_relative_path(discovered_yaml)))
     return rows, hand, disc
 
 

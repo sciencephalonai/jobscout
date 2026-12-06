@@ -6,14 +6,15 @@ optional prescreen cache, JSONL resume cache, and CSV report output.
 
     python scripts/validate_sources.py --check
     python scripts/validate_sources.py --apply --dry-run
-    python scripts/validate_sources.py --prescreen ~/path/probe_prescreen.jsonl
+    python scripts/validate_sources.py --prescreen path/to/probe_prescreen.jsonl
     python scripts/validate_sources.py --retry-unknown
 
 Run from the repo root. Network required for live --check (tests mock HTTP).
 
 ``dead`` = HTTP 404/410 only. Transient failures are ``unknown`` and are never
 removed by ``--apply``. ``--retry-unknown`` (and ``--resume``) re-probes
-unknown rows; they are never cached as final.
+unknown rows; they are never cached as final. CSV ``source_file`` values are
+repo-relative. Apply summary counters sum removals/fixes across both YAML files.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -39,14 +40,17 @@ from jobscout.services.source_validation import (  # noqa: E402
     apply_sources_yaml_text_edits,
     cache_key_for_row,
     load_jsonl_cache,
+    merge_apply_counts,
     plan_repairs,
     summarize_rows,
     validate_one_slug,
+    validation_row_sort_key,
     write_validation_csv,
 )
 from jobscout.services.sources_inventory import (  # noqa: E402
     iter_source_slugs,
     load_yaml_sources,
+    repo_relative_path,
 )
 
 
@@ -55,14 +59,31 @@ def _collect_rows(
     discovered_path: Path,
     candidate_path: Path | None,
 ) -> list:
-    rows = list(iter_source_slugs(load_yaml_sources(sources_path), str(sources_path)))
-    rows.extend(iter_source_slugs(load_yaml_sources(discovered_path), str(discovered_path)))
+    """Collect slugs with repo-relative ``source_file`` labels (never abs paths)."""
+    rows = list(
+        iter_source_slugs(
+            load_yaml_sources(sources_path),
+            repo_relative_path(sources_path, repo_root=REPO_ROOT),
+        )
+    )
+    rows.extend(
+        iter_source_slugs(
+            load_yaml_sources(discovered_path),
+            repo_relative_path(discovered_path, repo_root=REPO_ROOT),
+        )
+    )
     if candidate_path and candidate_path.exists():
         import yaml
 
         data = yaml.safe_load(candidate_path.read_text()) or {}
         cand_cfg = data if "sources" in data else {"sources": data}
-        rows.extend(iter_source_slugs(cand_cfg, str(candidate_path)))
+        rows.extend(
+            iter_source_slugs(
+                cand_cfg,
+                repo_relative_path(candidate_path, repo_root=REPO_ROOT),
+            )
+        )
+    rows.sort(key=lambda r: (r.ats, r.slug.lower(), r.region or "", r.site or ""))
     return rows
 
 
@@ -123,14 +144,16 @@ def main() -> int:
 
     try:
         workers = max(1, min(args.workers, 8))
+        # Collect in submission order (rows already sorted) so CSV/cache order
+        # does not depend on thread completion order or --workers.
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(work, r): r for r in rows}
-            for fut in as_completed(futures):
+            futures = [pool.submit(work, r) for r in rows]
+            for fut in futures:
                 validated.append(fut.result())
     finally:
         http.close()
 
-    validated.sort(key=lambda r: (r.ats, r.slug.lower()))
+    validated.sort(key=validation_row_sort_key)
     write_validation_csv(args.report, validated)
 
     summary = summarize_rows(validated)
@@ -165,7 +188,11 @@ def main() -> int:
             print(f"  fix {r.ats}/{r.slug} -> {r.suggested_slug}")
         d_counts = apply_discovered_repairs(args.discovered, validated, dry_run=args.dry_run)
         s_counts = apply_sources_yaml_text_edits(args.sources, validated, dry_run=args.dry_run)
-        print("Apply:", {**d_counts, **s_counts}, "(dry-run)" if args.dry_run else "")
+        print(
+            "Apply:",
+            merge_apply_counts(d_counts, s_counts),
+            "(dry-run)" if args.dry_run else "",
+        )
 
     return 0
 

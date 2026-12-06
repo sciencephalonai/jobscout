@@ -3,6 +3,28 @@
 > Purpose: survives any assistant-session loss. Historical plans: `../IMPROVEMENT_PLAN.md`,
 > `../PARALLEL_INGEST_PLAN.md`. Update the Status column in the same change that lands the work.
 
+## Sources tooling crash-safe validate cache (phase 5) — 2026-12-06
+
+| ID | Finding | Status |
+|----|---------|--------|
+| P5a | `validate_candidates` appends each non-`unknown` probe to the validate JSONL as soon as it finishes (not after the whole pool drains) so Ctrl-C / crash / sleep leave a usable `--resume` cache | ✅ done |
+| P5b | Final `live` / report rows / counters stay sorted by `(ats, slug, region, site)` — byte-identical for `workers=1` vs `workers=4` | ✅ done |
+| P5c | Audit: `validate_sources.py` already appends per probe under the JSONL lock; extract parse/detect already persist per CSV row immediately | ✅ done |
+
+Regression suite: `backend/tests/test_sources_phase5_crash_cache.py`.
+
+## Sources tooling determinism + path hygiene (phase 4) — 2026-12-06
+
+| ID | Finding | Status |
+|----|---------|--------|
+| D1 | `--reverify-sample` seeded (`--seed` default 20261206); sorted population; record seed/N/sampled/agreement; skip non-bare slugs as `reverify_skipped_unsupported` | ✅ done |
+| D2 | Validation/import output stable by `(ats, slug, region, site)` regardless of `--workers` / thread completion | ✅ done |
+| D3 | CSV `source_file` repo-relative; Apply `removed_dead` sums both YAML files | ✅ done |
+| D4 | Reports/caches store repo-relative paths (no absolute home paths) | ✅ done |
+| D5 | Tracked-file ban on session-tag prefixes + absolute home paths (`scripts/check.sh` + pytest; patterns assembled at runtime so the literals never sit in-repo) | ✅ done |
+
+Regression suite: `backend/tests/test_sources_phase4_determinism.py`.
+
 ## Sources tooling council fix-up (phase 3) — 2026-12-06
 
 Three-reviewer council (Grok 4.7 / 4.5 / Composer 2.5) on phase-1/2 validate+extract code.

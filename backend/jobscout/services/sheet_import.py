@@ -10,7 +10,7 @@ import re
 import threading
 from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -376,6 +376,19 @@ def _validate_one_candidate(
     return c, {**c.as_dict(), "class": "live_jobs", "jobs": probe.job_count}, bumps
 
 
+def _candidate_sort_key(c: ParsedCandidate) -> tuple[str, str, str, str]:
+    """Stable order for reports/caches independent of thread completion."""
+    slug = c.slug if c.ats == "smartrecruiters" else c.slug.lower()
+    return (c.ats, slug, c.region or "", c.site or "")
+
+
+def _report_row_sort_key(row: dict[str, Any]) -> tuple[str, str, str, str]:
+    ats = str(row.get("ats") or "")
+    slug_raw = str(row.get("slug") or "")
+    slug = slug_raw if ats == "smartrecruiters" else slug_raw.lower()
+    return (ats, slug, str(row.get("region") or ""), str(row.get("site") or ""))
+
+
 def validate_candidates(
     candidates: list[ParsedCandidate],
     http: CompliantHttpClient,
@@ -392,6 +405,11 @@ def validate_candidates(
 
     ``unknown`` rows are never cached as final: on ``--resume`` they are
     re-probed. ``retry_unknown`` forces re-probe of cached unknown entries.
+
+    Each finished non-``unknown`` probe is appended to ``validate_cache_path``
+    immediately (lock + flush) so an interrupted run still resumes. Output
+    order is stable by ``(ats, slug, region, site)`` regardless of
+    ``workers`` / thread completion order.
     """
     live: list[ParsedCandidate] = []
     report_rows: list[dict[str, Any]] = []
@@ -412,7 +430,8 @@ def validate_candidates(
             live.append(ParsedCandidate.from_dict(entry["live"]))
 
     pending: list[ParsedCandidate] = []
-    for c in candidates:
+    # Process cache hits in stable input order so report order is deterministic.
+    for c in sorted(candidates, key=_candidate_sort_key):
         key = candidate_cache_key(c)
         entry = cache.get(key)
         if entry is not None:
@@ -429,49 +448,82 @@ def validate_candidates(
             pending.append(c)
 
     if not pending:
+        live.sort(key=_candidate_sort_key)
+        report_rows.sort(key=_report_row_sort_key)
         return live, report_rows
+
+    pending.sort(key=_candidate_sort_key)
+
+    def _persist_validate_row(
+        key: str,
+        live_c: ParsedCandidate | None,
+        row: dict[str, Any],
+        bumps: list[tuple[str, str]],
+    ) -> None:
+        """Append one non-unknown probe result immediately (crash-safe resume)."""
+        # Do not cache unknown as final (C1) — skip write so --resume re-probes.
+        if validate_cache_path is None or row.get("class") == "unknown":
+            return
+        payload = {
+            "key": key,
+            "report_row": row,
+            "bumps": [{"ats": a, "metric": m} for a, m in bumps],
+            "live": live_c.as_dict() if live_c else None,
+        }
+        save_stage_cache_row(validate_cache_path, key, payload)
 
     def work(c: ParsedCandidate) -> tuple[str, ParsedCandidate | None, dict[str, Any], list[tuple[str, str]]]:
         key = candidate_cache_key(c)
         live_c, row, bumps = _validate_one_candidate(c, http, staffing_blocklist, prescreen)
+        # Persist as soon as this probe finishes — not after the whole pool drains —
+        # so Ctrl-C / crash / sleep leaves a usable --resume cache.
+        _persist_validate_row(key, live_c, row, bumps)
         return key, live_c, row, bumps
 
+    results: list[tuple[str, ParsedCandidate | None, dict[str, Any], list[tuple[str, str]]]]
     if pool_workers == 1:
         results = [work(c) for c in pending]
     else:
+        # Submit in sorted order. Cache writes happen inside ``work`` as each
+        # probe completes (completion-order). Final live/report/counters are
+        # sorted below so outputs stay worker-count-independent.
+        pool = ThreadPoolExecutor(max_workers=pool_workers)
+        futs = [pool.submit(work, c) for c in pending]
         results = []
-        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
-            futs = {pool.submit(work, c): c for c in pending}
-            for fut in as_completed(futs):
+        try:
+            for fut, c in zip(futs, pending, strict=True):
                 try:
                     results.append(fut.result())
-                except Exception as exc:  # noqa: BLE001
-                    c = futs[fut]
+                except Exception as exc:  # noqa: BLE001 — per-slug isolation
                     key = candidate_cache_key(c)
-                    results.append((
-                        key, None,
-                        {**c.as_dict(), "class": "unknown", "note": str(exc)},
-                        [(c.ats, "probe_unknown")],
-                    ))
+                    row = {**c.as_dict(), "class": "unknown", "note": str(exc)}
+                    bumps = [(c.ats, "probe_unknown")]
+                    # unknown is never cached as final.
+                    results.append((key, None, row, bumps))
+        except BaseException:
+            # Cancel queued probes; wait for in-flight ones so their immediate
+            # cache appends finish before the exception propagates to the caller.
+            for fut in futs:
+                fut.cancel()
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
 
-    for key, live_c, row, bumps in results:
+    for _key, live_c, row, bumps in results:
         with lock:
             for ats, metric in bumps:
                 counters.bump(ats, metric)
             report_rows.append(row)
             if live_c is not None:
                 live.append(live_c)
-        # Do not cache unknown as final (C1) — skip write so --resume re-probes.
-        if validate_cache_path is not None and row.get("class") != "unknown":
-            payload = {
-                "key": key,
-                "report_row": row,
-                "bumps": [{"ats": a, "metric": m} for a, m in bumps],
-                "live": live_c.as_dict() if live_c else None,
-            }
-            save_stage_cache_row(validate_cache_path, key, payload)
 
+    live.sort(key=_candidate_sort_key)
+    report_rows.sort(key=_report_row_sort_key)
     return live, report_rows
+
+
+DEFAULT_REVERIFY_SEED = 20261206
 
 
 def reverify_prescreen_sample(
@@ -479,22 +531,57 @@ def reverify_prescreen_sample(
     http: CompliantHttpClient,
     *,
     per_ats: int,
+    seed: int = DEFAULT_REVERIFY_SEED,
 ) -> dict[str, Any]:
-    """Re-probe random prescreen-live slugs per ATS and report agreement."""
+    """Re-probe a seeded sample of prescreen-live slugs per ATS; report agreement.
+
+    Uses a local ``random.Random(seed)`` over a sorted population so the sample
+    is identical across runs and independent of dict/file insertion order.
+    Prescreen rows whose slug is not a bare ATS token (e.g. a full Workday URL)
+    are skipped and counted as ``reverify_skipped_unsupported``.
+    """
     if per_ats <= 0 or not prescreen:
-        return {"checked": 0, "agree": 0, "mismatch": []}
+        return {
+            "seed": seed,
+            "per_ats": per_ats,
+            "sampled": [],
+            "checked": 0,
+            "agree": 0,
+            "mismatch": [],
+            "reverify_skipped_unsupported": 0,
+        }
+
     by_ats: dict[str, list[PrescreenRow]] = {}
-    for row in prescreen.values():
+    skipped_unsupported = 0
+    # Sort first so dict/file order cannot affect grouping or sampling.
+    for row in sorted(
+        prescreen.values(),
+        key=lambda r: (r.ats, r.slug.lower(), r.region or "", r.site or ""),
+    ):
         if row.is_known_dead:
             continue
+        if not is_valid_slug_chars(row.slug):
+            skipped_unsupported += 1
+            continue
         by_ats.setdefault(row.ats, []).append(row)
+
+    rng = random.Random(seed)
     checked = 0
     agree = 0
     mismatch: list[dict[str, str]] = []
-    for ats, rows in by_ats.items():
-        sample = rows if len(rows) <= per_ats else random.sample(rows, per_ats)
+    sampled: list[dict[str, str]] = []
+
+    for ats in sorted(by_ats.keys()):
+        rows = by_ats[ats]
+        sample = rows if len(rows) <= per_ats else rng.sample(rows, per_ats)
         for ps in sample:
-            # M8: pass Workday region/site from the prescreen row when present.
+            sampled.append({
+                "ats": ats,
+                "slug": ps.slug,
+                "region": ps.region or "",
+                "site": ps.site or "",
+            })
+            # Pass Workday region/site from the prescreen row when present.
             probe = probe_ats_board(
                 ats, ps.slug, http,
                 region=ps.region or "wd1",
@@ -513,16 +600,26 @@ def reverify_prescreen_sample(
                     "probe_jobs": str(probe.job_count),
                     "probe_valid": str(probe.valid),
                 })
-    return {"checked": checked, "agree": agree, "mismatch": mismatch}
+
+    mismatch.sort(key=lambda m: (m["ats"], m["slug"].lower()))
+    return {
+        "seed": seed,
+        "per_ats": per_ats,
+        "sampled": sampled,
+        "checked": checked,
+        "agree": agree,
+        "mismatch": mismatch,
+        "reverify_skipped_unsupported": skipped_unsupported,
+    }
 
 
 def build_discovered_payload(
     live: list[ParsedCandidate],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
-    """Shape rows for append_discovered_entries."""
+    """Shape rows for append_discovered_entries (stable ats/slug/region/site order)."""
     slug_like: dict[str, list[dict[str, Any]]] = {}
     workday: list[dict[str, Any]] = []
-    for c in live:
+    for c in sorted(live, key=_candidate_sort_key):
         if c.ats == "workday":
             workday.append({
                 "tenant": c.slug,
@@ -536,6 +633,7 @@ def build_discovered_payload(
                 "token": c.slug,
                 "type": c.employer_type,
             })
+    # Dict insertion order follows first-seen ats after the stable candidate sort.
     return slug_like, workday
 
 
@@ -546,7 +644,11 @@ def _seed_dedupe_key(name: str) -> str:
 
 
 def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
-    """Append de-duplicated company names under a dated comment header."""
+    """Append de-duplicated company names under a dated comment header.
+
+    New names are written in stable sorted order (by normalized dedupe key,
+    then display name) so worker/completion order cannot reshuffle seeds.
+    """
     clean = [n.strip() for n in names if n and n.strip()]
     if not clean or dry_run:
         return len(clean)
@@ -558,7 +660,14 @@ def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
             s = line.strip()
             if s and not s.startswith("#"):
                 existing.add(_seed_dedupe_key(s))
-    to_add = [n for n in clean if _seed_dedupe_key(n) not in existing]
+    # Preserve first display form per dedupe key, then sort for stable append.
+    unique: dict[str, str] = {}
+    for n in clean:
+        key = _seed_dedupe_key(n)
+        if key in existing or key in unique:
+            continue
+        unique[key] = n
+    to_add = [unique[k] for k in sorted(unique.keys())]
     if not to_add:
         return 0
     from datetime import date
