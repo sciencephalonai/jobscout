@@ -95,9 +95,28 @@ _LOGIN_PATH_RE = re.compile(
 
 
 def normalize_url(url: str) -> str:
-    """Strip query/fragment for matching."""
+    """Strip query/fragment for matching; lowercase scheme/host only."""
     u = url.strip()
-    return u.split("?", 1)[0].split("#", 1)[0]
+    u = u.split("?", 1)[0].split("#", 1)[0]
+    if "://" in u:
+        scheme, rest = u.split("://", 1)
+        if "/" in rest:
+            host, path = rest.split("/", 1)
+            path = "/" + path
+        else:
+            host, path = rest, ""
+        return f"{scheme.lower()}://{host.lower()}{path}"
+    return u
+
+
+_NON_BOARD_HOST_MARKERS = (
+    "support.greenhouse.io",
+    "developers.greenhouse.io",
+    "learn.greenhouse.io",
+    "www.greenhouse.io/",
+    "greenhouse.io/blog",
+    "greenhouse.io/resources",
+)
 
 
 def is_malformed_slug(slug: str) -> bool:
@@ -136,6 +155,25 @@ def parse_ats_url(url: str) -> dict[str, str] | None:
     return None
 
 
+def _embed_match_allowed(ats: str, match: re.Match[str], html: str) -> bool:
+    """Reject marketing/docs links and substring false positives."""
+    span = match.span()
+    start = max(0, span[0] - 96)
+    end = min(len(html), span[1] + 96)
+    ctx = html[start:end].lower()
+    for bad in _NON_BOARD_HOST_MARKERS:
+        if bad in ctx:
+            return False
+    if ats == "lever" and "jobs.lever.co/" not in ctx and "jobs.eu.lever.co/" not in ctx:
+        return False
+    if ats == "greenhouse":
+        if "embed/job_board?for=" in ctx or "boards" in ctx or "job-boards" in ctx:
+            return True
+        if "for=" in ctx and "embed/job_board" not in ctx:
+            return False
+    return not (ats == "smartrecruiters" and "smartrecruiters.com/" not in ctx)
+
+
 def detect_ats_embeds_in_html(html: str) -> list[dict[str, str]]:
     """Find ATS board slugs embedded in iframes, scripts, links, or inline JSON."""
     found: list[dict[str, str]] = []
@@ -143,6 +181,8 @@ def detect_ats_embeds_in_html(html: str) -> list[dict[str, str]]:
 
     workday_matches = _WORKDAY_URL_RE.finditer(html)
     for m in workday_matches:
+        if not _embed_match_allowed("workday", m, html):
+            continue
         tenant, region, site = m.groups()
         key = ("workday", tenant.lower())
         if key not in seen:
@@ -155,10 +195,11 @@ def detect_ats_embeds_in_html(html: str) -> list[dict[str, str]]:
         if ats == "greenhouse" and "gh_jid" in pattern.pattern:
             continue
         for m in pattern.finditer(html):
-            if m.lastindex and m.group(1):
-                slug = m.group(1)
-            else:
+            if not (m.lastindex and m.group(1)):
                 continue
+            if not _embed_match_allowed(ats, m, html):
+                continue
+            slug = m.group(1)
             if not is_valid_slug_chars(slug):
                 continue
             key = (ats, slug.lower())
@@ -190,5 +231,16 @@ def sheet_ats_normalize(type_ats: str) -> str:
 
 
 def source_entry_key(parsed: dict[str, Any]) -> tuple[str, str]:
-    """Dedup key (ats, slug) case-insensitive."""
-    return (str(parsed["ats"]).lower(), str(parsed["slug"]).lower())
+    """Dedup key (ats, slug) — SmartRecruiters keeps case-sensitive slug."""
+    ats = str(parsed["ats"]).lower()
+    slug = str(parsed["slug"])
+    if ats == "smartrecruiters":
+        return (ats, slug)
+    return (ats, slug.lower())
+
+
+def preserve_probe_slug(ats: str, slug: str) -> str:
+    """Return slug token as required by the remote board API."""
+    if ats == "smartrecruiters":
+        return slug.strip()
+    return slug.strip()

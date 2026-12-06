@@ -23,8 +23,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from jobscout.adapters.base import CompliantHttpClient  # noqa: E402
-from jobscout.services.source_probe import load_prescreen_cache  # noqa: E402
+from jobscout.services.source_probe import (  # noqa: E402
+    load_prescreen_cache,
+    make_validation_http_client,
+)
 from jobscout.services.source_validation import (  # noqa: E402
     ValidationRow,
     append_jsonl_cache,
@@ -69,8 +71,7 @@ def main() -> int:
     ap.add_argument("--cache", type=Path, default=REPO_ROOT / "reports" / "sources-validation-cache.jsonl")
     ap.add_argument("--resume", action="store_true", help="reuse --cache JSONL hits")
     ap.add_argument("--report", type=Path, default=None)
-    ap.add_argument("--workers", type=int, default=2, help="parallel probes (keep low; 1 for Workday-heavy)")
-    ap.add_argument("--delay", type=float, default=None, help="override CompliantHttpClient per-domain delay")
+    ap.add_argument("--workers", type=int, default=4, help="parallel probes (max 8; per-domain serial)")
     args = ap.parse_args()
 
     if args.report is None:
@@ -80,11 +81,7 @@ def main() -> int:
     prescreen = load_prescreen_cache(str(args.prescreen) if args.prescreen else None)
     cache = load_jsonl_cache(args.cache) if args.resume else {}
 
-    http = CompliantHttpClient()
-    if args.delay is not None:
-        from jobscout.adapters import base as adapter_base
-
-        adapter_base.DEFAULT_DELAY = float(args.delay)
+    http = make_validation_http_client()
 
     validated: list[ValidationRow] = []
 

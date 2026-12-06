@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import csv
 import json
+import random
+import re
+import threading
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,7 +26,12 @@ from jobscout.services.ats_parse import (
     sheet_ats_normalize,
     source_entry_key,
 )
-from jobscout.services.source_probe import classify_probe, probe_ats_board
+from jobscout.services.source_probe import (
+    PrescreenRow,
+    classify_probe,
+    prescreen_lookup_key,
+    probe_ats_board,
+)
 from jobscout.services.staffing_filter import is_staffing_board
 
 # ATS types named in the sheet that JobScout has no adapter for (ignored).
@@ -60,6 +69,20 @@ class ParsedCandidate:
             "site": self.site,
             "employer_type": self.employer_type,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ParsedCandidate:
+        """Rebuild from JSONL stage cache."""
+        return cls(
+            ats=str(data["ats"]),
+            slug=str(data["slug"]),
+            company_name=str(data.get("company_name") or ""),
+            source_url=str(data.get("source_url") or ""),
+            stage=str(data.get("stage") or "parsed_from_url"),
+            region=str(data.get("region") or "wd1"),
+            site=str(data.get("site") or "External"),
+            employer_type=str(data.get("employer_type") or "for_profit"),
+        )
 
 
 @dataclass
@@ -208,39 +231,160 @@ def dedupe_candidates(
     return kept
 
 
+def candidate_cache_key(c: ParsedCandidate) -> str:
+    """Stable validate-stage cache key."""
+    if c.ats == "workday":
+        return f"{c.ats}|{c.slug}|{c.region}|{c.site}".lower()
+    if c.ats == "smartrecruiters":
+        return f"{c.ats}|{c.slug}"
+    return f"{c.ats}|{c.slug}".lower()
+
+
+def _validate_one_candidate(
+    c: ParsedCandidate,
+    http: CompliantHttpClient,
+    staffing_blocklist: set[str],
+    prescreen: dict[tuple[str, str], PrescreenRow] | None,
+) -> tuple[ParsedCandidate | None, dict[str, Any], list[tuple[str, str]]]:
+    """Return (live_candidate or None, report_row, counter_bumps)."""
+    bumps: list[tuple[str, str]] = []
+    ps_key = prescreen_lookup_key(c.ats, c.slug)
+    ps = (prescreen or {}).get(ps_key)
+    extra_titles = list(ps.titles or []) if ps and ps.titles else []
+
+    if ps is not None and ps.is_known_dead:
+        bumps.append((c.ats, "dead"))
+        return None, {**c.as_dict(), "class": "dead", "note": "prescreen cache"}, bumps
+
+    probe = probe_ats_board(c.ats, c.slug, http, region=c.region, site=c.site)
+    klass = classify_probe(probe.valid, probe.job_count)
+    if klass == "dead":
+        bumps.append((c.ats, "dead"))
+        return None, {**c.as_dict(), "class": klass}, bumps
+    if klass == "live_zero":
+        bumps.append((c.ats, "live_zero"))
+        return None, {**c.as_dict(), "class": klass, "jobs": 0}, bumps
+
+    titles = [probe.sample_title] if probe.sample_title else []
+    titles.extend(extra_titles)
+    drop, reason = is_staffing_board(c.company_name, c.slug, staffing_blocklist, titles)
+    if drop:
+        bumps.append((c.ats, "staffing_dropped"))
+        return None, {**c.as_dict(), "class": "staffing_dropped", "note": reason}, bumps
+
+    bumps.append((c.ats, "validated_live_jobs"))
+    return c, {**c.as_dict(), "class": "live_jobs", "jobs": probe.job_count}, bumps
+
+
 def validate_candidates(
     candidates: list[ParsedCandidate],
     http: CompliantHttpClient,
     staffing_blocklist: set[str],
     counters: ImportCounters,
+    *,
+    prescreen: dict[tuple[str, str], PrescreenRow] | None = None,
+    workers: int = 1,
+    validate_cache: dict[str, Any] | None = None,
+    validate_cache_path: Path | None = None,
 ) -> tuple[list[ParsedCandidate], list[dict[str, Any]]]:
     """VALIDATE + FILTER STAFFING; keep live_jobs only for writes."""
     live: list[ParsedCandidate] = []
     report_rows: list[dict[str, Any]] = []
+    cache = validate_cache if validate_cache is not None else {}
+    lock = threading.Lock()
+    pool_workers = max(1, min(int(workers), 8))
 
+    def apply_cached(entry: dict[str, Any]) -> None:
+        row = entry.get("report_row") or {}
+        report_rows.append(row)
+        for b in entry.get("bumps") or []:
+            if isinstance(b, dict):
+                counters.bump(str(b["ats"]), str(b["metric"]), int(b.get("n") or 1))
+            else:
+                ats, metric = b
+                counters.bump(str(ats), str(metric))
+        if entry.get("live"):
+            live.append(ParsedCandidate.from_dict(entry["live"]))
+
+    pending: list[ParsedCandidate] = []
     for c in candidates:
-        probe = probe_ats_board(c.ats, c.slug, http, region=c.region, site=c.site)
-        klass = classify_probe(probe.valid, probe.job_count)
-        if klass == "dead":
-            counters.bump(c.ats, "dead")
-            report_rows.append({**c.as_dict(), "class": klass})
-            continue
-        if klass == "live_zero":
-            counters.bump(c.ats, "live_zero")
-            report_rows.append({**c.as_dict(), "class": klass, "jobs": 0})
-            continue
+        key = candidate_cache_key(c)
+        if key in cache:
+            apply_cached(cache[key])
+        else:
+            pending.append(c)
 
-        titles = [probe.sample_title] if probe.sample_title else []
-        drop, reason = is_staffing_board(c.company_name, c.slug, staffing_blocklist, titles)
-        if drop:
-            counters.bump(c.ats, "staffing_dropped")
-            report_rows.append({**c.as_dict(), "class": "staffing_dropped", "note": reason})
-            continue
+    if not pending:
+        return live, report_rows
 
-        counters.bump(c.ats, "validated_live_jobs")
-        live.append(c)
-        report_rows.append({**c.as_dict(), "class": "live_jobs", "jobs": probe.job_count})
+    def work(c: ParsedCandidate) -> tuple[str, ParsedCandidate | None, dict[str, Any], list[tuple[str, str]]]:
+        key = candidate_cache_key(c)
+        live_c, row, bumps = _validate_one_candidate(c, http, staffing_blocklist, prescreen)
+        return key, live_c, row, bumps
+
+    if pool_workers == 1:
+        results = [work(c) for c in pending]
+    else:
+        results = []
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futs = {pool.submit(work, c): c for c in pending}
+            for fut in as_completed(futs):
+                results.append(fut.result())
+
+    for key, live_c, row, bumps in results:
+        with lock:
+            for ats, metric in bumps:
+                counters.bump(ats, metric)
+            report_rows.append(row)
+            if live_c is not None:
+                live.append(live_c)
+        if validate_cache_path is not None:
+            payload = {
+                "key": key,
+                "report_row": row,
+                "bumps": [{"ats": a, "metric": m} for a, m in bumps],
+                "live": live_c.as_dict() if live_c else None,
+            }
+            save_stage_cache_row(validate_cache_path, key, payload)
+
     return live, report_rows
+
+
+def reverify_prescreen_sample(
+    prescreen: dict[tuple[str, str], PrescreenRow],
+    http: CompliantHttpClient,
+    *,
+    per_ats: int,
+) -> dict[str, Any]:
+    """Re-probe random prescreen-live slugs per ATS and report agreement."""
+    if per_ats <= 0 or not prescreen:
+        return {"checked": 0, "agree": 0, "mismatch": []}
+    by_ats: dict[str, list[PrescreenRow]] = {}
+    for row in prescreen.values():
+        if row.is_known_dead:
+            continue
+        by_ats.setdefault(row.ats, []).append(row)
+    checked = 0
+    agree = 0
+    mismatch: list[dict[str, str]] = []
+    for ats, rows in by_ats.items():
+        sample = rows if len(rows) <= per_ats else random.sample(rows, per_ats)
+        for ps in sample:
+            probe = probe_ats_board(ats, ps.slug, http)
+            live = probe.valid and probe.job_count >= 1
+            ps_live = ps.jobs >= 1 or str(ps.status).startswith("2")
+            checked += 1
+            if live == ps_live:
+                agree += 1
+            else:
+                mismatch.append({
+                    "ats": ats,
+                    "slug": ps.slug,
+                    "prescreen_jobs": str(ps.jobs),
+                    "probe_jobs": str(probe.job_count),
+                    "probe_valid": str(probe.valid),
+                })
+    return {"checked": checked, "agree": agree, "mismatch": mismatch}
 
 
 def build_discovered_payload(
@@ -266,6 +410,12 @@ def build_discovered_payload(
     return slug_like, workday
 
 
+def _seed_dedupe_key(name: str) -> str:
+    """Normalize company seed names for de-duplication."""
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+    return s
+
+
 def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
     """Append de-duplicated company names under a dated comment header."""
     clean = [n.strip() for n in names if n and n.strip()]
@@ -276,8 +426,8 @@ def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
         for line in path.read_text().splitlines():
             s = line.strip()
             if s and not s.startswith("#"):
-                existing.add(s.lower())
-    to_add = [n for n in clean if n.lower() not in existing]
+                existing.add(_seed_dedupe_key(s))
+    to_add = [n for n in clean if _seed_dedupe_key(n) not in existing]
     if not to_add:
         return 0
     from datetime import date
@@ -287,6 +437,7 @@ def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
         f.write(hdr)
         for n in to_add:
             f.write(n + "\n")
+        f.flush()
     return len(to_add)
 
 
@@ -309,7 +460,34 @@ def load_stage_cache(path: Path) -> dict[str, Any]:
 
 
 def save_stage_cache_row(path: Path, key: str, payload: dict[str, Any]) -> None:
-    """Append one stage cache row."""
+    """Append one stage cache row (crash-safe: append + flush)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps({"key": key, **payload}, ensure_ascii=False) + "\n")
+        f.flush()
+
+
+def replay_counter_bumps(counters: ImportCounters, bumps: list[dict[str, Any]]) -> None:
+    """Re-apply metric bumps stored in a stage cache entry."""
+    for b in bumps:
+        counters.bump(str(b["ats"]), str(b["metric"]), int(b.get("n") or 1))
+
+
+def collect_bumps_since(
+    counters: ImportCounters,
+    before_by_ats: dict[str, Counter[str]],
+) -> list[dict[str, Any]]:
+    """Serialize per-ATS counter deltas after a stage for JSONL resume."""
+    bumps: list[dict[str, Any]] = []
+    for ats, ctr in counters.by_ats.items():
+        prev = before_by_ats.get(ats, Counter())
+        for metric, val in ctr.items():
+            delta = val - prev.get(metric, 0)
+            if delta:
+                bumps.append({"ats": ats, "metric": metric, "n": delta})
+    return bumps
+
+
+def counter_snapshot(counters: ImportCounters) -> dict[str, Counter[str]]:
+    """Shallow copy of per-ATS counters for ``collect_bumps_since``."""
+    return {k: Counter(v) for k, v in counters.by_ats.items()}

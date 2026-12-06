@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,24 @@ DEFAULT_HEADER = (
 )
 
 _FIELD_BY_ATS = {"workable": "accounts"}
+
+_YAML_QUOTE_TOKEN_RE = re.compile(
+    r"^(yes|no|null|true|false|on|off|\d+x|0x[0-9a-fA-F]+)$",
+    re.IGNORECASE,
+)
+
+
+def safe_yaml_dump(data: dict[str, Any]) -> str:
+    """Dump YAML with token strings that round-trip through safe_load."""
+
+    def _represent_str(dumper: yaml.SafeDumper, value: str) -> Any:
+        if _YAML_QUOTE_TOKEN_RE.match(value) or value.startswith("0x"):
+            return dumper.represent_scalar("tag:yaml.org,2002:str", value, style='"')
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value)
+
+    SafeDumper = yaml.SafeDumper
+    SafeDumper.add_representer(str, _represent_str)
+    return yaml.dump(data, Dumper=SafeDumper, sort_keys=False, allow_unicode=True)
 
 
 def append_discovered_entries(
@@ -81,5 +100,5 @@ def append_discovered_entries(
         sources.setdefault("workday", {}).setdefault("tenants", []).extend(to_write_wd)
 
     hdr = header if header is not None else DEFAULT_HEADER
-    path.write_text(hdr + yaml.dump(discovered, sort_keys=False, allow_unicode=True))
+    path.write_text(hdr + safe_yaml_dump(discovered))
     return {"count": total, "added": added}

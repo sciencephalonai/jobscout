@@ -12,8 +12,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from jobscout.adapters.base import CompliantHttpClient
+from jobscout.services.ats_parse import preserve_probe_slug
 
 WORKDAY_EXTRA_TIMEOUT = 4.0
+WORKDAY_MAX_CONSECUTIVE_FAILURES = 5
+_workday_fail_streak: dict[str, int] = {}
+
+
+def make_validation_http_client() -> CompliantHttpClient:
+    """Polite client for bulk validate/extract probes (API 0.25s, careers ≥1s, Workday ≥2s)."""
+    return CompliantHttpClient(api_delay=0.25, min_crawl_delay=1.0, workday_delay=2.0)
 
 
 @dataclass
@@ -38,6 +46,7 @@ def probe_ats_board(
     timeout: float | None = None,
 ) -> ProbeResult:
     """Probe one board slug via CompliantHttpClient (robots + rate limit)."""
+    slug = preserve_probe_slug(ats, slug)
     try:
         if ats == "greenhouse":
             return _probe_greenhouse(slug, http)
@@ -244,22 +253,29 @@ def _probe_workday(
     http: CompliantHttpClient,
     timeout: float | None,
 ) -> ProbeResult:
-    url = (
-        f"https://{slug}.{region}.myworkdayjobs.com"
-        f"/wday/cxs/{slug}/{site}/jobs"
-    )
+    host = f"{slug}.{region}.myworkdayjobs.com"
+    streak = _workday_fail_streak.get(host, 0)
+    if streak >= WORKDAY_MAX_CONSECUTIVE_FAILURES:
+        return ProbeResult(
+            valid=False,
+            error=f"workday host paused after {streak} consecutive failures",
+        )
+    url = f"https://{host}/wday/cxs/{slug}/{site}/jobs"
     r = http.post(
         url,
         json={"limit": 5, "offset": 0, "searchText": "", "appliedFacets": {}},
         api_source=True,
     )
     if r.status_code == 200:
+        _workday_fail_streak[host] = 0
         data = r.json() or {}
         jobs = data.get("jobPostings") or []
         total = int(data.get("total", len(jobs)))
         titles = [str(j.get("title") or "") for j in jobs]
         return _status_result(r, valid=True, job_count=total,
                               sample_title=titles[0] if titles else None)
+    if r.status_code in (429, 503) or r.status_code >= 400:
+        _workday_fail_streak[host] = streak + 1
     return _status_result(r, valid=False, error=f"HTTP {r.status_code}")
 
 
@@ -293,13 +309,25 @@ class PrescreenRow:
     status: str
     jobs: int = 0
     err: str = ""
+    titles: list[str] | None = None
 
     @property
     def is_known_dead(self) -> bool:
         st = str(self.status).strip().lower()
-        if st in ("404", "err", "dead", "error"):
+        if st in ("404", "err", "dead", "error", "not found", "not_found"):
+            return True
+        err_l = (self.err or "").strip().lower()
+        if "not found" in err_l or err_l == "404":
             return True
         return st.isdigit() and st.startswith("4")
+
+
+def prescreen_lookup_key(ats: str, slug: str) -> tuple[str, str]:
+    """Key for prescreen maps (SmartRecruiters preserves case)."""
+    ats_l = ats.lower()
+    if ats_l == "smartrecruiters":
+        return (ats_l, slug.strip())
+    return (ats_l, slug.lower())
 
 
 def load_prescreen_cache(path: str | None) -> dict[tuple[str, str], PrescreenRow]:
@@ -319,15 +347,21 @@ def load_prescreen_cache(path: str | None) -> dict[tuple[str, str], PrescreenRow
         except json.JSONDecodeError:
             continue
         ats = str(row.get("ats", "")).lower()
-        slug = str(row.get("slug", "")).lower()
-        if not ats or not slug:
+        slug_raw = str(row.get("slug", "")).strip()
+        if not ats or not slug_raw:
             continue
-        out[(ats, slug)] = PrescreenRow(
+        key = prescreen_lookup_key(ats, slug_raw)
+        raw_titles = row.get("titles")
+        titles: list[str] | None = None
+        if isinstance(raw_titles, list):
+            titles = [str(t) for t in raw_titles if t]
+        out[key] = PrescreenRow(
             ats=ats,
-            slug=str(row.get("slug", "")),
+            slug=slug_raw,
             status=str(row.get("status", "")),
             jobs=int(row.get("jobs") or 0),
             err=str(row.get("err") or ""),
+            titles=titles,
         )
     return out
 

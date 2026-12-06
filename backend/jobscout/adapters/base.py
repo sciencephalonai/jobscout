@@ -123,7 +123,18 @@ class CompliantHttpClient:
     _COOLDOWN_AFTER_STREAK = 2
     _COOLDOWN_SECONDS = 60.0
 
-    def __init__(self, blocklist_path: str | Path = "blocklist.yaml") -> None:
+    def __init__(
+        self,
+        blocklist_path: str | Path = "blocklist.yaml",
+        *,
+        api_delay: float | None = None,
+        min_crawl_delay: float = 0.0,
+        workday_delay: float | None = None,
+    ) -> None:
+        """Optional per-instance pacing overrides for scripts (adapters use defaults)."""
+        self._api_delay = float(api_delay) if api_delay is not None else DEFAULT_DELAY
+        self._min_crawl_delay = max(0.0, float(min_crawl_delay))
+        self._workday_delay = float(workday_delay) if workday_delay is not None else None
         self._session = httpx.Client(
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
@@ -380,7 +391,14 @@ class CompliantHttpClient:
 
         # Step 4: rate limit — use crawl-delay from robots.txt for crawled
         # sources; API sources use the default delay (no robots.txt fetch).
-        delay = DEFAULT_DELAY if api_source else self._crawl_delay(domain)
+        if api_source:
+            delay = self._api_delay
+            if self._workday_delay is not None and "myworkdayjobs.com" in domain:
+                delay = max(delay, self._workday_delay)
+        else:
+            delay = self._crawl_delay(domain)
+            if self._min_crawl_delay:
+                delay = max(delay, self._min_crawl_delay)
         self._rate_limit(domain, delay)
 
         # Step 5: request with backoff

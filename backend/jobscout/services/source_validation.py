@@ -15,6 +15,7 @@ from jobscout.adapters.base import CompliantHttpClient
 from jobscout.services.source_probe import (
     ProbeResult,
     classify_probe,
+    prescreen_lookup_key,
     probe_ats_board,
     slug_probe_variants,
 )
@@ -73,10 +74,11 @@ def load_jsonl_cache(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def append_jsonl_cache(path: Path, row: dict[str, Any]) -> None:
-    """Append one cache record."""
+    """Append one cache record (crash-safe)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.flush()
 
 
 def cache_key_for_row(row: SourceSlugRow) -> str:
@@ -94,7 +96,7 @@ def validate_one_slug(
     try_wrong_slug: bool = True,
 ) -> ValidationRow:
     """Probe and classify one configured slug."""
-    ps = (prescreen or {}).get((row.ats, row.slug.lower()))
+    ps = (prescreen or {}).get(prescreen_lookup_key(row.ats, row.slug))
     if ps is not None and getattr(ps, "is_known_dead", False):
         return ValidationRow(
             ats=row.ats,
@@ -238,11 +240,9 @@ def apply_discovered_repairs(
             new_entries.append(entry)
         block[field] = new_entries
 
-    from jobscout.services.discovered_yaml import DEFAULT_HEADER
+    from jobscout.services.discovered_yaml import DEFAULT_HEADER, safe_yaml_dump
 
-    discovered_path.write_text(
-        DEFAULT_HEADER + yaml.dump({"sources": sources}, sort_keys=False, allow_unicode=True)
-    )
+    discovered_path.write_text(DEFAULT_HEADER + safe_yaml_dump({"sources": sources}))
     return counts
 
 
@@ -266,31 +266,61 @@ def apply_sources_yaml_text_edits(
         return counts
 
     dead = {(r.ats, r.slug) for r in targets if r.class_ == "dead"}
-    wrong = {(r.ats, r.slug): r.suggested_slug for r in targets if r.class_ == "wrong_slug" and r.suggested_slug}
+    wrong = {
+        (r.ats, r.slug): r.suggested_slug
+        for r in targets if r.class_ == "wrong_slug" and r.suggested_slug
+    }
 
     out_lines: list[str] = []
+    current_ats: str | None = None
+    in_sources = False
+
     for line in sources_path.read_text().splitlines(keepends=True):
+        content = line.rstrip("\n\r")
+        stripped = content.lstrip()
+        indent = len(content) - len(stripped)
+
+        if stripped.startswith("sources:") and indent == 0:
+            in_sources = True
+            current_ats = None
+            out_lines.append(line)
+            continue
+
+        if in_sources and indent == 2 and stripped.endswith(":") and not stripped.startswith("-"):
+            current_ats = stripped[:-1].strip()
+            out_lines.append(line)
+            continue
+
         drop = False
-        if "- {" in line and "token:" in line:
-            m = _TOKEN_INLINE_RE.search(line)
-            if m:
-                tok = m.group(1)
-                for _ats, slug in dead:
-                    if tok == slug:
+        if in_sources and current_ats and indent >= 4:
+            if "- {" in line and "token:" in line:
+                m = _TOKEN_INLINE_RE.search(line)
+                if m:
+                    tok = m.group(1)
+                    if (current_ats, tok) in dead:
                         drop = True
                         counts["removed_dead"] += 1
-                        break
-                if not drop:
-                    for (_ats, slug), fixed in wrong.items():
-                        if tok == slug:
-                            line = line.replace(f"token: {tok}", f"token: {fixed}")
-                            counts["fixed_wrong_slug"] += 1
-                            break
-        if not drop and "- {" in line and "tenant:" in line:
-            tm = re.search(r"\btenant:\s*([A-Za-z0-9._-]+)", line)
-            if tm and ("workday", tm.group(1)) in dead:
-                drop = True
-                counts["removed_dead"] += 1
+                    elif (current_ats, tok) in wrong:
+                        fixed = wrong[(current_ats, tok)]
+                        line = line.replace(f"token: {tok}", f"token: {fixed}")
+                        counts["fixed_wrong_slug"] += 1
+            elif "- {" in line and "tenant:" in line and current_ats == "workday":
+                tm = re.search(r"\btenant:\s*([A-Za-z0-9._-]+)", line)
+                if tm and ("workday", tm.group(1)) in dead:
+                    drop = True
+                    counts["removed_dead"] += 1
+            elif stripped.startswith("- token:") or stripped.startswith("- token :"):
+                tm = re.search(r"token:\s*(.+?)\s*$", stripped)
+                if tm:
+                    tok = tm.group(1).strip()
+                    if (current_ats, tok) in dead:
+                        drop = True
+                        counts["removed_dead"] += 1
+                    elif (current_ats, tok) in wrong:
+                        fixed = wrong[(current_ats, tok)]
+                        line = line.replace(f"token: {tok}", f"token: {fixed}", 1)
+                        counts["fixed_wrong_slug"] += 1
+
         if not drop:
             out_lines.append(line)
 

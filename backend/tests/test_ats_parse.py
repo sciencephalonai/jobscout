@@ -62,3 +62,15 @@ class TestDetectEmbeds:
         html = 'https://acme.wd5.myworkdayjobs.com/en-US/ACME_Careers'
         found = detect_ats_embeds_in_html(html)
         assert any(f["ats"] == "workday" and f["slug"] == "acme" for f in found)
+
+    def test_greenhouse_docs_link_ignored(self):
+        html = '<a href="https://support.greenhouse.io/hc/en-us/articles/foo">Help</a>'
+        assert detect_ats_embeds_in_html(html) == []
+
+    def test_lever_substring_not_matched(self):
+        html = "<p>We leverage.co-style growth strategies only.</p>"
+        assert not any(f["ats"] == "lever" for f in detect_ats_embeds_in_html(html))
+
+    def test_uppercase_host_url(self):
+        parsed = parse_ats_url("HTTPS://BOARDS.GREENHOUSE.IO/AcmeCorp/jobs")
+        assert parsed and parsed["slug"] == "AcmeCorp"
