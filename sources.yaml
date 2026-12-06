@@ -58,7 +58,6 @@ sources:
       # type=nonprofit → cap_exempt derived "likely" (can sponsor H-1B off-lottery).
       # VERIFIED live via direct probe (counts noted); tech-forward orgs w/ eng+data roles.
       - {token: givewell, display_name: GiveWell, size: "51-200", type: nonprofit}      # (14 jobs)
-      - {token: wri, display_name: World Resources Institute, size: "1001-5000", type: nonprofit}        # (1)
       - {token: mozilla, display_name: Mozilla, size: "1001-5000", type: nonprofit}    # (39 jobs)
       - {token: khanacademy, display_name: Khan Academy, size: "201-500", type: nonprofit}  # (27 jobs)
       # (thebridgespangroup removed — Greenhouse board 404s.)
@@ -72,12 +71,10 @@ sources:
       - {token: dropbox, display_name: Dropbox, size: "1001-5000"}
       - {token: robinhood, display_name: Robinhood, size: "1001-5000"}
       - {token: instacart, display_name: Instacart, size: "1001-5000"}
-      - {token: doordash, display_name: DoorDash, size: "5000+"}
       - {token: pinterest, display_name: Pinterest, size: "1001-5000"}
       - {token: brex, display_name: Brex, size: "501-1000"}
       - {token: anthropic, display_name: Anthropic, size: "501-1000"}
       - {token: figma, display_name: Figma, size: "501-1000"}
-      - {token: rampcom, display_name: Ramp, size: "501-1000"}
       # Verified direct boards imported from job_search_results.md (2026-07-11).
       - {token: lyft, display_name: Lyft, type: for_profit}
       - {token: gumgum, display_name: GumGum, type: for_profit}
@@ -104,14 +101,12 @@ sources:
       - {token: asana, display_name: Asana, size: "1001-5000"}        # (145)
       - {token: discord, display_name: Discord, size: "501-1000"}     # (55)
       - {token: airtable, display_name: Airtable, size: "501-1000"}   # (38)
-      - {token: amplitude, display_name: Amplitude, size: "501-1000"} # (41)
 
   lever:
     enabled: true            # public per-company postings API, no key
     # Only verified-working Lever slugs (others 404 and are skipped).
     companies:
       - {token: spotify, size: "5000+"}
-      - {token: netflix, size: "5000+"}
       - {token: gridware, type: for_profit}
 
   ashby:
@@ -123,7 +118,6 @@ sources:
       - {token: ramp, type: for_profit, size: "501-1000"}
       - {token: openai, type: for_profit, size: "1001-5000"}   # verified US board
       # Probed live 2026-07-13 (counts noted).
-      - {token: cursor, type: for_profit, size: "51-200"}      # Anysphere (115)
       - {token: vanta, type: for_profit, size: "501-1000"}     # (109)
       - {token: mercor, type: for_profit, size: "51-200"}      # (63)
       - {token: watershed, type: for_profit, size: "201-500"}  # (42)

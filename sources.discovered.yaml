@@ -17,8 +17,6 @@ sources:
       type: for_profit
     - token: veniceai
       type: for_profit
-    - token: glossgenius
-      type: for_profit
     - token: centriaautism
       type: for_profit
     - token: grafanalabs
@@ -48,8 +46,6 @@ sources:
     - token: testlio
       type: for_profit
     - token: nebius
-      type: for_profit
-    - token: apolloio
       type: for_profit
     - token: perfectserve
       type: for_profit
@@ -94,8 +90,6 @@ sources:
     - token: uasi
       type: for_profit
     - token: baselayer
-      type: for_profit
-    - token: kepora
       type: for_profit
     - token: lilasciences
       type: for_profit
@@ -178,8 +172,6 @@ sources:
     - token: startengine
       type: for_profit
     - token: termgrid
-      type: for_profit
-    - token: aircall
       type: for_profit
     - token: traackr
       type: for_profit
@@ -282,8 +274,6 @@ sources:
     - token: lightfield
       type: for_profit
     - token: liquid-ai
-      type: for_profit
-    - token: maximor
       type: for_profit
     - token: pangramlabs
       type: for_profit
@@ -453,7 +443,7 @@ sources:
       name: KLA
     - tenant: citi
       region: wd5
-      site: '2'
+      site: "2"
       type: for_profit
       name: Citi
     - tenant: lucyrx
@@ -593,8 +583,6 @@ sources:
       type: for_profit
   recruitee:
     companies:
-    - token: duckduckgo
-      type: for_profit
     - token: deephealth
       type: for_profit
     - token: curotec
@@ -667,8 +655,6 @@ sources:
       type: for_profit
   teamtailor:
     companies:
-    - token: tixtrack
-      type: for_profit
     - token: empower.na
       type: for_profit
     - token: thaia.na
