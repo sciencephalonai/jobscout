@@ -2883,16 +2883,9 @@ def parse_company_url(url: str) -> dict[str, str] | None:
     form. Doesn't hit the network; validation is a separate step so a bad
     parse and a bad slug report as distinct errors.
     """
-    url = url.strip()
-    workday_match = _WORKDAY_URL_RE.match(url)
-    if workday_match:
-        tenant, region, site = workday_match.groups()
-        return {"ats": "workday", "slug": tenant, "region": region, "site": site}
-    for ats, pattern in _URL_PATTERNS:
-        match = pattern.match(url)
-        if match:
-            return {"ats": ats, "slug": match.group(1)}
-    return None
+    from jobscout.services.ats_parse import parse_ats_url
+
+    return parse_ats_url(url)
 
 
 @app.post("/api/companies", tags=["companies"])

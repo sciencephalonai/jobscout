@@ -12,8 +12,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
-import yaml
-
 from jobscout.models import Company
 from jobscout.relational import RelationalStore
 from jobscout.sponsors import is_known_h1b_sponsor
@@ -298,24 +296,11 @@ def export_registry_to_discovered(
     if total == 0:
         return {"count": 0, "added": []}
 
-    discovered: dict[str, Any] = {}
-    if path.exists():
-        discovered = yaml.safe_load(path.read_text()) or {}
-    sources = discovered.setdefault("sources", {})
+    from jobscout.services.discovered_yaml import append_discovered_entries
 
-    field_by_ats = {"workable": "accounts"}
-    for ats, entries in new_slug_like.items():
-        field = field_by_ats.get(ats, "companies")
-        block = sources.setdefault(ats, {})
-        block.setdefault(field, []).extend(entries)
-    if new_workday:
-        sources.setdefault("workday", {}).setdefault("tenants", []).extend(new_workday)
-
-    header = (
-        "# AUTO-GENERATED (workday tenants by scripts/probe_workday.py; other ATS by\n"
-        "# discover_companies.py, the Companies tab's \"Save to seed\" button, and\n"
-        "# scripts/export_registry_to_discovered.py). Merged into sources.yaml at load.\n"
-        "# Safe to regenerate.\n"
+    return append_discovered_entries(
+        path,
+        new_slug_like,
+        new_workday,
+        dedupe_keys=known,
     )
-    path.write_text(header + yaml.dump(discovered, sort_keys=False, allow_unicode=True))
-    return {"count": total, "added": added}

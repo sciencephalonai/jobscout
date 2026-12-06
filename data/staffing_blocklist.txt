@@ -1,0 +1,22 @@
+# Staffing / contract recruiting agencies — name or slug substring match (lowercase).
+# Conservative list; edit freely. Rows matching here are dropped at import time.
+robert half
+teksystems
+insight global
+aerotek
+randstad
+kelly services
+adecco
+manpower
+express employment
+cybercoders
+motion recruitment
+apex systems
+modis
+kforce
+hays
+michael page
+vitae
+staffing
+recruiting
+talent acquisition partners

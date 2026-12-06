@@ -90,11 +90,19 @@ greenhouse:
 
 Auto-discovered companies go in `sources.discovered.yaml` (generated; merged at load).
 
+**AUTO-GENERATED file rule:** `sources.discovered.yaml` and append-only rows in `data/company_seeds.txt`
+(from `extract_ats_from_urls.py`) are machine-written. Do not hand-edit discovered entries — fix the
+upstream CSV/registry or re-run the writer scripts. `sources.yaml` stays hand-curated (comments and
+layout preserved); `validate_sources.py --apply` only performs minimal token-level line edits there.
+Staffing-agency drops use `data/staffing_blocklist.txt` (editable heuristic list).
+
 ## Discovery & registry scripts (`scripts/`)
 
 | Script | What it does |
 |---|---|
 | `discover_companies.py` | Probe slug-based ATS (Greenhouse/Lever/Ashby/Workable/Rippling) from `data/company_seeds.txt`, rank by junior-relevant open roles, write `data/discovered_companies.csv` (+ `--write-sources`). |
+| `validate_sources.py` | Probe **every** slug already in `sources.yaml` + `sources.discovered.yaml` (optional candidate YAML) via `CompliantHttpClient`, classify `live_jobs` / `live_zero` / `wrong_slug` / `dead`, CSV report + JSONL resume cache. `--apply` removes dead entries and fixes verified `wrong_slug` tokens (`sources.discovered.yaml` via YAML load/dump; `sources.yaml` via comment-preserving line edits). Never deletes `live_zero`. |
+| `extract_ats_from_urls.py` | Import a COMBINED_SOURCES-style CSV: PARSE ATS URLs → DETECT embeds on careers pages → VALIDATE probes → staffing filter → `--write` appends to `sources.discovered.yaml` (same append helper as registry export) and companies without a detectable ATS to `data/company_seeds.txt`. Default dry-run; stage JSONL caches under `reports/extract-ats-cache/`. |
 | `probe_workday.py` | **Cap-exempt Workday tenant prober.** Reads career-site URLs from `data/workday_cap_exempt_seeds.txt` (`<url> \| <type> \| <Display Name>`), verifies which are live + have keyword-relevant roles, and (`--write-sources`) merges verified tenants into `sources.discovered.yaml`. Universities/AMCs/nonprofit-research are the H-1B cap-exempt classes; `type` stamps cap-exempt and `name` stamps the employer (Workday listings omit it). Add a tenant by Googling "&lt;org&gt; careers workday" → copy the `myworkdayjobs.com` URL into the seed file → re-run. |
 | `build_company_registry.py` | Seed the DuckDB `companies` table from the CSV + `data/company_tiers.csv`. |
 | `export_weaviate.py` | **Back up the Weaviate index** (jobs **+ vectors** via `include_vector=True`) to `data/weaviate_export.jsonl.gz`. Pure download — **no embedding calls, $0**. Header records the embed model + dim. |
