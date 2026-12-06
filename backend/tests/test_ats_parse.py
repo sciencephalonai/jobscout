@@ -59,9 +59,16 @@ class TestDetectEmbeds:
         assert any(f["ats"] == "lever" and f["slug"] == "notion" for f in found)
 
     def test_workday_in_page(self):
-        html = 'https://acme.wd5.myworkdayjobs.com/en-US/ACME_Careers'
+        html = (
+            "<html><body><nav>Careers</nav><p>Apply via our board:</p>"
+            '<a href="https://acme.wd5.myworkdayjobs.com/en-US/ACME_Careers">'
+            "Open roles</a><footer>Acme Inc</footer></body></html>"
+        )
         found = detect_ats_embeds_in_html(html)
-        assert any(f["ats"] == "workday" and f["slug"] == "acme" for f in found)
+        assert any(
+            f["ats"] == "workday" and f["slug"] == "acme" and f.get("site") == "ACME_Careers"
+            for f in found
+        )
 
     def test_greenhouse_docs_link_ignored(self):
         html = '<a href="https://support.greenhouse.io/hc/en-us/articles/foo">Help</a>'

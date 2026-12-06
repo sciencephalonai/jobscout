@@ -145,8 +145,12 @@ def register_configured_companies(
     ``(ats, slug)`` and target metadata intentionally overrides generic source
     defaults for the same key.
     """
+    from jobscout.services.ats_parse import source_identity_key
+
     sources = cfg.get("sources", {})
-    seen: set[tuple[str, str]] = set()
+    # Identity keys (Workday = tenant+region+site). DB PK remains (ats, slug);
+    # multi-site same tenant last-write-wins on region/site columns.
+    seen: set[tuple[str, ...]] = set()
 
     for ats in _ALL_SLUG_ATS:
         block = sources.get(ats, {}) or {}
@@ -185,7 +189,7 @@ def register_configured_companies(
                 enabled=True,
                 direct_apply_only=False,
             ))
-            seen.add((ats, token))
+            seen.add(source_identity_key(ats, token))
 
     for tenant in (sources.get("workday", {}) or {}).get("tenants", []) or []:
         if not isinstance(tenant, dict):
@@ -198,6 +202,9 @@ def register_configured_companies(
         region = str(tenant.get("region") or "wd1")
         employer_type = str(tenant.get("type") or "for_profit")
         name = str(tenant.get("name") or token)
+        wd_key = source_identity_key("workday", token, region=region, site=str(site))
+        if wd_key in seen:
+            continue
         relational.upsert_company(Company(
             ats="workday",
             slug=token,
@@ -211,7 +218,7 @@ def register_configured_companies(
             region=region,
             site=str(site),
         ))
-        seen.add(("workday", token))
+        seen.add(wd_key)
 
     for raw_target in cfg.get("company_targets", []) or []:
         if not isinstance(raw_target, dict):
@@ -234,21 +241,37 @@ def register_configured_companies(
     return len(seen)
 
 
-def _existing_source_keys(cfg: dict[str, Any]) -> set[tuple[str, Any]]:
-    """Every (ats, dedup-key) already known to sources.yaml + sources.discovered.yaml."""
-    keys: set[tuple[str, Any]] = set()
+def _existing_source_keys(cfg: dict[str, Any]) -> set[tuple[str, ...]]:
+    """Every identity key already known to sources.yaml + sources.discovered.yaml.
+
+    Slug ATS use :func:`source_identity_key` (SmartRecruiters case-sensitive;
+    others lowercased). Workday uses ``(tenant, region, site)`` so two sites of
+    the same tenant are distinct. Registry DB remains keyed by ``(ats, slug)``
+    with region/site columns (last-write-wins for multi-site same tenant) —
+    sources-YAML identity is the triple.
+    """
+    from jobscout.services.ats_parse import source_identity_key
+
+    keys: set[tuple[str, ...]] = set()
     for ats, block in (cfg.get("sources") or {}).items():
         if not isinstance(block, dict):
             continue
         for field in ("companies", "accounts"):
             for entry in block.get(field) or []:
-                token = entry.get("token")
+                token = entry.get("token") if isinstance(entry, dict) else entry
                 if token:
-                    keys.add((ats, token.lower()))
+                    keys.add(source_identity_key(ats, str(token)))
         for tenant in block.get("tenants") or []:
+            if not isinstance(tenant, dict):
+                continue
             t = tenant.get("tenant")
             if t:
-                keys.add(("workday", t.lower()))
+                keys.add(source_identity_key(
+                    "workday",
+                    str(t),
+                    region=str(tenant.get("region") or "wd1"),
+                    site=str(tenant.get("site") or "External"),
+                ))
     return keys
 
 
@@ -272,11 +295,17 @@ def export_registry_to_discovered(
     new_slug_like: dict[str, list[dict]] = {}
     new_workday: list[dict] = []
     added: list[str] = []
+    from jobscout.services.ats_parse import source_identity_key
+
     for c in relational.list_companies():
         if c.ats == "workday":
-            key = ("workday", c.slug.lower())
+            key = source_identity_key(
+                "workday", c.slug,
+                region=c.region or "wd1", site=c.site or "External",
+            )
             if key in known:
                 continue
+            known.add(key)
             new_workday.append({
                 "tenant": c.slug, "region": c.region or "wd1",
                 "site": c.site or "External", "type": c.employer_type,
@@ -284,9 +313,10 @@ def export_registry_to_discovered(
             })
             added.append(f"{c.ats}/{c.slug}")
         elif c.ats in _ALL_SLUG_ATS:
-            key = (c.ats, c.slug.lower())
+            key = source_identity_key(c.ats, c.slug)
             if key in known:
                 continue
+            known.add(key)
             new_slug_like.setdefault(c.ats, []).append({
                 "token": c.slug, "type": c.employer_type,
             })

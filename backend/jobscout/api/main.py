@@ -2514,6 +2514,12 @@ async def list_companies(
     )
 
 
+# Shared with ``source_probe._probe_greenhouse`` — boards-api is the JSON API;
+# boards.greenhouse.io is the human board host (same /v1/boards/{slug}/jobs
+# payload). Scripts and this API path must not drift (council M6).
+GREENHOUSE_JOBS_API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+
+
 def _probe_ats_slug(
     ats: str,
     slug: str,
@@ -2524,12 +2530,14 @@ def _probe_ats_slug(
     """Probe one ATS slug and return ``{valid, job_count, sample_title, error}``.
 
     Pure read — no side effects. Used by both /validate and /discover.
+    Greenhouse uses :data:`GREENHOUSE_JOBS_API` (same host as
+    ``source_probe._probe_greenhouse``).
     """
     import requests as _req  # lazy import — only needed for ATS probing
 
     try:
         if ats == "greenhouse":
-            url = f"https://boards.greenhouse.io/v1/boards/{slug}/jobs"
+            url = GREENHOUSE_JOBS_API.format(slug=slug)
             r = _req.get(url, timeout=timeout, headers={"User-Agent": "JobScout/1.0"})
             if r.status_code == 200:
                 jobs = r.json().get("jobs", [])

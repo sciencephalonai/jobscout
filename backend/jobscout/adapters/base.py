@@ -87,6 +87,14 @@ BACKOFF = [2, 8, 32]         # seconds to sleep before each retry attempt
 BACKOFF_JITTER = True
 
 
+def _workday_pacing_domain(domain: str) -> str:
+    """Collapse ``*.myworkdayjobs.com`` hosts onto one shared rate-limit key."""
+    d = (domain or "").lower()
+    if d == "myworkdayjobs.com" or d.endswith(".myworkdayjobs.com"):
+        return "myworkdayjobs.com"
+    return domain
+
+
 class DomainBlockedError(Exception):
     """Raised when a domain is in the blocklist or disallowed by robots.txt."""
 
@@ -385,6 +393,8 @@ class CompliantHttpClient:
         """
         parsed = urlparse(url)
         domain = parsed.netloc or parsed.path  # fallback for unusual URLs
+        # Workday tenants share one pacing bucket so wdN hosts cannot stampede.
+        pacing_domain = _workday_pacing_domain(domain)
 
         # Steps 2 & 3: compliance checks
         self._check_allowed(url, api_source=api_source)
@@ -393,13 +403,13 @@ class CompliantHttpClient:
         # sources; API sources use the default delay (no robots.txt fetch).
         if api_source:
             delay = self._api_delay
-            if self._workday_delay is not None and "myworkdayjobs.com" in domain:
+            if self._workday_delay is not None and pacing_domain == "myworkdayjobs.com":
                 delay = max(delay, self._workday_delay)
         else:
             delay = self._crawl_delay(domain)
             if self._min_crawl_delay:
                 delay = max(delay, self._min_crawl_delay)
-        self._rate_limit(domain, delay)
+        self._rate_limit(pacing_domain, delay)
 
         # Step 5: request with backoff
         last_exc: Exception | None = None
@@ -412,7 +422,7 @@ class CompliantHttpClient:
                 # _cooldown_remaining's docstring) always wins over both —
                 # jitter narrows the wait, cooldown never does.
                 jittered = random.uniform(0, backoff_secs) if BACKOFF_JITTER else backoff_secs
-                sleep_secs = max(jittered, self._cooldown_remaining(domain))
+                sleep_secs = max(jittered, self._cooldown_remaining(pacing_domain))
                 log.warning(
                     "Backing off %.2f s before retry %d/%d for %s",
                     sleep_secs,
@@ -436,12 +446,12 @@ class CompliantHttpClient:
                 # by timeout instead of by 429 never triggered a cooldown and
                 # every thread kept hammering it on the normal per-attempt
                 # schedule. 503 is the closest existing streak/cooldown code.
-                self._note_response(domain, 503)
+                self._note_response(pacing_domain, 503)
                 if attempt < len(BACKOFF):
                     continue
                 raise
 
-            self._note_response(domain, resp.status_code)
+            self._note_response(pacing_domain, resp.status_code)
 
             if resp.status_code in (429, 503):
                 last_exc = httpx.HTTPStatusError(

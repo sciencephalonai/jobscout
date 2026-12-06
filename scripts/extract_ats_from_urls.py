@@ -65,6 +65,11 @@ def main() -> int:
     ap.add_argument("--prescreen", type=Path, default=None, help="probe_prescreen.jsonl — skip dead slugs")
     ap.add_argument("--reverify-sample", type=int, default=0, help="re-probe N random live prescreen slugs per ATS")
     ap.add_argument("--workers", type=int, default=4, help="parallel validation probes (1–8)")
+    ap.add_argument(
+        "--retry-unknown",
+        action="store_true",
+        help="re-probe candidates previously classed unknown (never cached as final)",
+    )
     args = ap.parse_args()
 
     dry_run = not args.write
@@ -153,6 +158,7 @@ def main() -> int:
             workers=args.workers,
             validate_cache=validate_cache,
             validate_cache_path=validate_cache_path,
+            retry_unknown=args.retry_unknown,
         )
     finally:
         http.close()

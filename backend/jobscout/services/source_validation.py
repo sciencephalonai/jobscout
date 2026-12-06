@@ -1,4 +1,13 @@
-"""Classify and optionally repair configured ATS slugs."""
+"""Classify and optionally repair configured ATS slugs.
+
+wrong_slug recovery policy
+--------------------------
+Variants run ONLY after a confirmed HTTP 404/410 on the configured token.
+A suggested variant must itself probe live with ``job_count >= 1``.
+Variants are mechanical transforms of the same token (case / hyphen /
+underscore) — never a different company name without that live evidence.
+SmartRecruiters tokens are case-sensitive: case is never altered.
+"""
 
 from __future__ import annotations
 
@@ -12,8 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from jobscout.adapters.base import CompliantHttpClient
+from jobscout.services.atomic_io import atomic_write_text, single_writer_lock
+from jobscout.services.ats_parse import cache_key_string, source_identity_key
 from jobscout.services.source_probe import (
     ProbeResult,
+    _jsonl_append_lock,
     classify_probe,
     prescreen_lookup_key,
     probe_ats_board,
@@ -21,7 +33,9 @@ from jobscout.services.source_probe import (
 )
 from jobscout.services.sources_inventory import SourceSlugRow
 
-VALIDATION_CLASSES = ("live_jobs", "live_zero", "wrong_slug", "dead")
+VALIDATION_CLASSES = ("live_jobs", "live_zero", "wrong_slug", "dead", "unknown")
+
+_LOCKFILE_NAME = ".sources-write.lock"
 
 
 @dataclass
@@ -51,12 +65,17 @@ class ValidationRow:
             "note": self.note,
         }
 
+    def identity_key(self) -> tuple[str, ...]:
+        return source_identity_key(
+            self.ats, self.slug, region=self.region or "wd1", site=self.site or "External",
+        )
+
 
 ProbeFn = Callable[[SourceSlugRow], ProbeResult]
 
 
 def load_jsonl_cache(path: Path) -> dict[str, dict[str, Any]]:
-    """Resume cache keyed by ``ats|slug|region|site``."""
+    """Resume cache keyed by ``ats|slug|region|site`` (see cache_key_string)."""
     if not path.exists():
         return {}
     cache: dict[str, dict[str, Any]] = {}
@@ -68,24 +87,40 @@ def load_jsonl_cache(path: Path) -> dict[str, dict[str, Any]]:
         except json.JSONDecodeError:
             continue
         key = str(row.get("key", ""))
-        if key:
+        # Never treat unknown as a final cached result — re-probe on resume.
+        if key and str(row.get("class") or "") != "unknown":
             cache[key] = row
     return cache
 
 
 def append_jsonl_cache(path: Path, row: dict[str, Any]) -> None:
-    """Append one cache record (crash-safe)."""
+    """Append one cache record (thread-safe, crash-safe)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with _jsonl_append_lock, path.open("a") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
         f.flush()
 
 
 def cache_key_for_row(row: SourceSlugRow) -> str:
-    """Stable resume key."""
-    if row.ats == "workday":
-        return f"{row.ats}|{row.slug}|{row.region}|{row.site}".lower()
-    return f"{row.ats}|{row.slug}".lower()
+    """Stable resume key (SR slug + Workday site case preserved)."""
+    return cache_key_string(
+        row.ats, row.slug, region=row.region, site=row.site,
+    )
+
+
+def _row_matches_sources_path(row: ValidationRow, sources_path: Path) -> bool:
+    """Compare paths properly (not ``name in source_file`` substring)."""
+    try:
+        row_path = Path(row.source_file)
+        if row_path.exists() and sources_path.exists():
+            return row_path.resolve() == sources_path.resolve()
+    except OSError:
+        pass
+    return Path(row.source_file).name == sources_path.name and (
+        str(sources_path) == row.source_file
+        or row.source_file.endswith(str(sources_path))
+        or str(sources_path.resolve()) == row.source_file
+    )
 
 
 def validate_one_slug(
@@ -95,35 +130,28 @@ def validate_one_slug(
     *,
     try_wrong_slug: bool = True,
 ) -> ValidationRow:
-    """Probe and classify one configured slug."""
-    ps = (prescreen or {}).get(prescreen_lookup_key(row.ats, row.slug))
-    if ps is not None and getattr(ps, "is_known_dead", False):
-        return ValidationRow(
-            ats=row.ats,
-            slug=row.slug,
-            source_file=row.source_file,
-            class_="dead",
-            jobs=0,
-            suggested_slug="",
-            http_status=str(getattr(ps, "status", "")),
-            note="prescreen cache",
-            region=row.region,
-            site=row.site,
-        )
+    """Probe and classify one configured slug.
+
+    Prescreen never sole-evidences removal: configured sources are always
+    live-probed. Prescreen ``is_known_dead`` (404/410 only) is a hint only.
+    """
+    _ = (prescreen or {}).get(prescreen_lookup_key(row.ats, row.slug))
+    # Always live-probe configured slugs (C2): prescreen is not sole evidence.
 
     probe = probe_ats_board(
         row.ats, row.slug, http, region=row.region, site=row.site,
     )
-    klass = classify_probe(probe.valid, probe.job_count)
+    klass = classify_probe(probe)
     suggested = ""
     note = probe.error or ""
 
+    # wrong_slug only after confirmed 404/410, variant must be live with jobs>=1.
     if klass == "dead" and try_wrong_slug and row.ats != "workday":
-        for variant in slug_probe_variants(row.slug):
+        for variant in slug_probe_variants(row.slug, ats=row.ats):
             if variant == row.slug:
                 continue
             alt = probe_ats_board(row.ats, variant, http)
-            if alt.valid and alt.job_count >= 0:
+            if alt.valid and alt.job_count >= 1:
                 suggested = variant
                 klass = "wrong_slug"
                 probe = alt
@@ -161,17 +189,30 @@ def summarize_rows(rows: list[ValidationRow]) -> dict[str, Any]:
 
 
 def write_validation_csv(path: Path, rows: list[ValidationRow]) -> None:
-    """Write the standard validation report."""
+    """Write the standard validation report (atomic)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = [
         "ats", "slug", "source_file", "class", "jobs",
         "suggested_slug", "http_status", "note",
     ]
-    with path.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        for r in rows:
-            w.writerow(r.to_csv_dict())
+    import io
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields)
+    w.writeheader()
+    for r in rows:
+        w.writerow(r.to_csv_dict())
+    atomic_write_text(path, buf.getvalue())
+
+
+def plan_repairs(rows: list[ValidationRow]) -> dict[str, list[ValidationRow]]:
+    """Split rows into planned dead-removals and wrong_slug fixes (no I/O)."""
+    return {
+        "remove_dead": [r for r in rows if r.class_ == "dead"],
+        "fix_wrong_slug": [
+            r for r in rows if r.class_ == "wrong_slug" and r.suggested_slug
+        ],
+        "report_unknown": [r for r in rows if r.class_ == "unknown"],
+    }
 
 
 def apply_discovered_repairs(
@@ -180,26 +221,42 @@ def apply_discovered_repairs(
     *,
     dry_run: bool,
 ) -> dict[str, int]:
-    """Remove dead slugs and fix wrong_slug tokens in sources.discovered.yaml."""
+    """Remove dead slugs and fix wrong_slug tokens in sources.discovered.yaml.
+
+    Preserves other top-level keys and entry fields (type, size, name, region,
+    site) that are not being changed. Only ``dead`` is removed — never
+    ``unknown``.
+    """
     import yaml
 
-    counts = {"removed_dead": 0, "fixed_wrong_slug": 0}
+    from jobscout.services.discovered_yaml import DEFAULT_HEADER, safe_yaml_dump
+
+    counts = {"removed_dead": 0, "fixed_wrong_slug": 0, "unknown_skipped": 0}
     targets = [
         r for r in rows
         if r.source_file.endswith("sources.discovered.yaml")
         and r.class_ in ("dead", "wrong_slug")
     ]
-    if not targets or dry_run:
+    unknowns = [
+        r for r in rows
+        if r.source_file.endswith("sources.discovered.yaml") and r.class_ == "unknown"
+    ]
+    counts["unknown_skipped"] = len(unknowns)
+
+    if not targets:
         return counts
+
+    # Compute planned counts even on dry-run (M1).
+    dead_keys = {
+        r.identity_key() for r in targets if r.class_ == "dead"
+    }
+    wrong = {
+        r.identity_key(): r.suggested_slug
+        for r in targets if r.class_ == "wrong_slug" and r.suggested_slug
+    }
 
     cfg = yaml.safe_load(discovered_path.read_text()) or {}
     sources = cfg.get("sources") or {}
-
-    dead_keys = {(r.ats, r.slug.lower()) for r in targets if r.class_ == "dead"}
-    wrong = {
-        (r.ats, r.slug.lower()): r.suggested_slug
-        for r in targets if r.class_ == "wrong_slug" and r.suggested_slug
-    }
 
     for ats, block in list(sources.items()):
         if not isinstance(block, dict):
@@ -210,7 +267,12 @@ def apply_discovered_repairs(
             for t in tenants:
                 if not isinstance(t, dict):
                     continue
-                key = ("workday", str(t.get("tenant", "")).lower())
+                key = source_identity_key(
+                    "workday",
+                    str(t.get("tenant", "")),
+                    region=str(t.get("region") or "wd1"),
+                    site=str(t.get("site") or "External"),
+                )
                 if key in dead_keys:
                     counts["removed_dead"] += 1
                     continue
@@ -228,7 +290,7 @@ def apply_discovered_repairs(
             )
             if not token:
                 continue
-            key = (ats, token.lower())
+            key = source_identity_key(ats, token)
             if key in dead_keys:
                 counts["removed_dead"] += 1
                 continue
@@ -236,17 +298,35 @@ def apply_discovered_repairs(
                 if isinstance(entry, dict):
                     entry = dict(entry)
                     entry["token"] = wrong[key]
+                else:
+                    entry = wrong[key]
                 counts["fixed_wrong_slug"] += 1
             new_entries.append(entry)
         block[field] = new_entries
 
-    from jobscout.services.discovered_yaml import DEFAULT_HEADER, safe_yaml_dump
+    if dry_run:
+        return counts
 
-    discovered_path.write_text(DEFAULT_HEADER + safe_yaml_dump({"sources": sources}))
+    cfg["sources"] = sources
+    lock = discovered_path.parent / _LOCKFILE_NAME
+    with single_writer_lock(lock):
+        header = DEFAULT_HEADER
+        if discovered_path.exists():
+            first = discovered_path.read_text().split("sources:", 1)[0]
+            if first.strip().startswith("#"):
+                header = first if first.endswith("\n") else first + "\n"
+        atomic_write_text(discovered_path, header + safe_yaml_dump(cfg))
     return counts
 
 
-_TOKEN_INLINE_RE = re.compile(r"\btoken:\s*([A-Za-z0-9._-]+)")
+_TOKEN_INLINE_RE = re.compile(
+    r"""\btoken:\s*['\"]?([A-Za-z0-9._-]+)['\"]?"""
+)
+_ATS_HEADER_RE = re.compile(r"^([A-Za-z0-9_]+)\s*:\s*(?:#.*)?$")
+_PLAIN_SCALAR_RE = re.compile(r"^-\s+['\"]?([A-Za-z0-9._-]+)['\"]?\s*(?:#.*)?$")
+_BLOCK_TOKEN_RE = re.compile(
+    r"""^-\s+token:\s*['\"]?([A-Za-z0-9._-]+)['\"]?\s*(?:#.*)?$"""
+)
 
 
 def apply_sources_yaml_text_edits(
@@ -256,40 +336,66 @@ def apply_sources_yaml_text_edits(
     dry_run: bool,
 ) -> dict[str, int]:
     """Remove dead / replace wrong slugs in sources.yaml via line-preserving edits."""
-    counts = {"removed_dead": 0, "fixed_wrong_slug": 0}
+    counts = {"removed_dead": 0, "fixed_wrong_slug": 0, "unknown_skipped": 0}
     targets = [
         r for r in rows
-        if sources_path.name in r.source_file
+        if _row_matches_sources_path(r, sources_path)
         and r.class_ in ("dead", "wrong_slug")
     ]
-    if not targets or dry_run:
+    counts["unknown_skipped"] = sum(
+        1 for r in rows
+        if _row_matches_sources_path(r, sources_path) and r.class_ == "unknown"
+    )
+    if not targets:
         return counts
 
-    dead = {(r.ats, r.slug) for r in targets if r.class_ == "dead"}
+    dead = {r.identity_key(): r for r in targets if r.class_ == "dead"}
     wrong = {
-        (r.ats, r.slug): r.suggested_slug
+        r.identity_key(): r.suggested_slug
         for r in targets if r.class_ == "wrong_slug" and r.suggested_slug
     }
 
+    # Pre-count for dry-run.
+    planned_dead = len(dead)
+    planned_wrong = len(wrong)
+    if dry_run:
+        counts["removed_dead"] = planned_dead
+        counts["fixed_wrong_slug"] = planned_wrong
+        return counts
+
+    lines = sources_path.read_text().splitlines(keepends=True)
     out_lines: list[str] = []
     current_ats: str | None = None
     in_sources = False
+    skip_block_indent: int | None = None
 
-    for line in sources_path.read_text().splitlines(keepends=True):
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         content = line.rstrip("\n\r")
         stripped = content.lstrip()
         indent = len(content) - len(stripped)
+
+        if skip_block_indent is not None:
+            if stripped and indent > skip_block_indent:
+                i += 1
+                continue
+            skip_block_indent = None
 
         if stripped.startswith("sources:") and indent == 0:
             in_sources = True
             current_ats = None
             out_lines.append(line)
+            i += 1
             continue
 
-        if in_sources and indent == 2 and stripped.endswith(":") and not stripped.startswith("-"):
-            current_ats = stripped[:-1].strip()
-            out_lines.append(line)
-            continue
+        if in_sources and indent == 2 and not stripped.startswith("-"):
+            m = _ATS_HEADER_RE.match(stripped)
+            if m:
+                current_ats = m.group(1)
+                out_lines.append(line)
+                i += 1
+                continue
 
         drop = False
         if in_sources and current_ats and indent >= 4:
@@ -297,32 +403,72 @@ def apply_sources_yaml_text_edits(
                 m = _TOKEN_INLINE_RE.search(line)
                 if m:
                     tok = m.group(1)
-                    if (current_ats, tok) in dead:
+                    key = source_identity_key(current_ats, tok)
+                    if key in dead:
                         drop = True
                         counts["removed_dead"] += 1
-                    elif (current_ats, tok) in wrong:
-                        fixed = wrong[(current_ats, tok)]
-                        line = line.replace(f"token: {tok}", f"token: {fixed}")
+                    elif key in wrong:
+                        fixed = wrong[key]
+                        line = re.sub(
+                            rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
+                            rf"\g<1>{fixed}",
+                            line,
+                            count=1,
+                        )
                         counts["fixed_wrong_slug"] += 1
             elif "- {" in line and "tenant:" in line and current_ats == "workday":
-                tm = re.search(r"\btenant:\s*([A-Za-z0-9._-]+)", line)
-                if tm and ("workday", tm.group(1)) in dead:
-                    drop = True
-                    counts["removed_dead"] += 1
-            elif stripped.startswith("- token:") or stripped.startswith("- token :"):
-                tm = re.search(r"token:\s*(.+?)\s*$", stripped)
+                tm = re.search(r"\btenant:\s*['\"]?([A-Za-z0-9._-]+)['\"]?", line)
+                rm = re.search(r"\bregion:\s*['\"]?([A-Za-z0-9._-]+)['\"]?", line)
+                sm = re.search(r"\bsite:\s*['\"]?([A-Za-z0-9._-]+)['\"]?", line)
                 if tm:
-                    tok = tm.group(1).strip()
-                    if (current_ats, tok) in dead:
+                    key = source_identity_key(
+                        "workday",
+                        tm.group(1),
+                        region=rm.group(1) if rm else "wd1",
+                        site=sm.group(1) if sm else "External",
+                    )
+                    if key in dead:
                         drop = True
                         counts["removed_dead"] += 1
-                    elif (current_ats, tok) in wrong:
-                        fixed = wrong[(current_ats, tok)]
-                        line = line.replace(f"token: {tok}", f"token: {fixed}", 1)
+            else:
+                bm = _BLOCK_TOKEN_RE.match(stripped)
+                if bm and current_ats != "workday":
+                    tok = bm.group(1)
+                    key = source_identity_key(current_ats, tok)
+                    if key in dead:
+                        drop = True
+                        skip_block_indent = indent
+                        counts["removed_dead"] += 1
+                    elif key in wrong:
+                        fixed = wrong[key]
+                        line = re.sub(
+                            rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
+                            rf"\g<1>{fixed}",
+                            line,
+                            count=1,
+                        )
                         counts["fixed_wrong_slug"] += 1
+                else:
+                    pm = _PLAIN_SCALAR_RE.match(stripped)
+                    if pm and current_ats and current_ats != "workday":
+                        tok = pm.group(1)
+                        key = source_identity_key(current_ats, tok)
+                        if key in dead:
+                            drop = True
+                            counts["removed_dead"] += 1
+                        elif key in wrong:
+                            fixed = wrong[key]
+                            # Preserve list marker / quoting style lightly.
+                            line = content[: indent] + f"- {fixed}\n"
+                            if content.endswith("\r"):
+                                line = line.rstrip("\n") + "\r\n"
+                            counts["fixed_wrong_slug"] += 1
 
         if not drop:
             out_lines.append(line)
+        i += 1
 
-    sources_path.write_text("".join(out_lines))
+    lock = sources_path.parent / _LOCKFILE_NAME
+    with single_writer_lock(lock):
+        atomic_write_text(sources_path, "".join(out_lines))
     return counts

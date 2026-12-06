@@ -7,8 +7,13 @@ optional prescreen cache, JSONL resume cache, and CSV report output.
     python scripts/validate_sources.py --check
     python scripts/validate_sources.py --apply --dry-run
     python scripts/validate_sources.py --prescreen ~/path/probe_prescreen.jsonl
+    python scripts/validate_sources.py --retry-unknown
 
 Run from the repo root. Network required for live --check (tests mock HTTP).
+
+``dead`` = HTTP 404/410 only. Transient failures are ``unknown`` and are never
+removed by ``--apply``. ``--retry-unknown`` (and ``--resume``) re-probes
+unknown rows; they are never cached as final.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from jobscout.services.source_validation import (  # noqa: E402
     apply_sources_yaml_text_edits,
     cache_key_for_row,
     load_jsonl_cache,
+    plan_repairs,
     summarize_rows,
     validate_one_slug,
     write_validation_csv,
@@ -64,12 +70,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true", help="remove dead / fix wrong_slug entries (default: check only)")
     ap.add_argument("--dry-run", action="store_true", help="with --apply, print actions without writing")
+    ap.add_argument("--retry-unknown", action="store_true", help="re-probe rows previously classed unknown")
     ap.add_argument("--sources", type=Path, default=REPO_ROOT / "sources.yaml")
     ap.add_argument("--discovered", type=Path, default=REPO_ROOT / "sources.discovered.yaml")
     ap.add_argument("--candidate", type=Path, default=None, help="optional candidate YAML/CSV companion")
     ap.add_argument("--prescreen", type=Path, default=None, help="probe_prescreen.jsonl cache")
     ap.add_argument("--cache", type=Path, default=REPO_ROOT / "reports" / "sources-validation-cache.jsonl")
-    ap.add_argument("--resume", action="store_true", help="reuse --cache JSONL hits")
+    ap.add_argument("--resume", action="store_true", help="reuse --cache JSONL hits (unknown always re-probed)")
     ap.add_argument("--report", type=Path, default=None)
     ap.add_argument("--workers", type=int, default=4, help="parallel probes (max 8; per-domain serial)")
     args = ap.parse_args()
@@ -80,6 +87,9 @@ def main() -> int:
     rows = _collect_rows(args.sources, args.discovered, args.candidate)
     prescreen = load_prescreen_cache(str(args.prescreen) if args.prescreen else None)
     cache = load_jsonl_cache(args.cache) if args.resume else {}
+    # --retry-unknown: drop any lingering unknown entries from an old cache file.
+    if args.retry_unknown:
+        cache = {k: v for k, v in cache.items() if str(v.get("class") or "") != "unknown"}
 
     http = make_validation_http_client()
 
@@ -87,7 +97,7 @@ def main() -> int:
 
     def work(row) -> ValidationRow:
         key = cache_key_for_row(row)
-        if key in cache:
+        if key in cache and str(cache[key].get("class") or "") != "unknown":
             c = cache[key]
             return ValidationRow(
                 ats=c["ats"],
@@ -102,12 +112,13 @@ def main() -> int:
                 site=str(c.get("site") or ""),
             )
         vr = validate_one_slug(row, http, prescreen)
-        append_jsonl_cache(args.cache, {
-            "key": key,
-            **vr.to_csv_dict(),
-            "region": vr.region,
-            "site": vr.site,
-        })
+        if vr.class_ != "unknown":
+            append_jsonl_cache(args.cache, {
+                "key": key,
+                **vr.to_csv_dict(),
+                "region": vr.region,
+                "site": vr.site,
+            })
         return vr
 
     try:
@@ -127,6 +138,12 @@ def main() -> int:
     print("Validation summary (by ATS):", json.dumps(summary["by_ats"], indent=2))
     print(f"Report -> {args.report}")
 
+    unknowns = [r for r in validated if r.class_ == "unknown"]
+    if unknowns:
+        print(f"Unknown (not removed; retry with --retry-unknown): {len(unknowns)}")
+        for r in unknowns[:20]:
+            print(f"  unknown {r.ats}/{r.slug}: {r.note}")
+
     existing_rows = [r for r in validated if "sources.discovered" not in r.source_file
                      and not r.source_file.endswith("candidate")]
     new_rows = [r for r in validated if r not in existing_rows]
@@ -136,6 +153,16 @@ def main() -> int:
         print("Existing entries:", summarize_rows(existing_rows)["by_class"])
 
     if args.apply:
+        planned = plan_repairs(validated)
+        print(
+            f"Planned removals (dead only): {len(planned['remove_dead'])}; "
+            f"fixes: {len(planned['fix_wrong_slug'])}; "
+            f"unknown left alone: {len(planned['report_unknown'])}"
+        )
+        for r in planned["remove_dead"][:50]:
+            print(f"  remove dead {r.ats}/{r.slug} ({r.source_file})")
+        for r in planned["fix_wrong_slug"][:50]:
+            print(f"  fix {r.ats}/{r.slug} -> {r.suggested_slug}")
         d_counts = apply_discovered_repairs(args.discovered, validated, dry_run=args.dry_run)
         s_counts = apply_sources_yaml_text_edits(args.sources, validated, dry_run=args.dry_run)
         print("Apply:", {**d_counts, **s_counts}, "(dry-run)" if args.dry_run else "")

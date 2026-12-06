@@ -31,10 +31,12 @@ class SourceSlugRow:
     raw_entry: dict[str, Any] | None = None
 
     @property
-    def cache_key(self) -> tuple[str, str]:
-        if self.ats == "workday":
-            return (self.ats, f"{self.slug.lower()}|{self.region}|{self.site}".lower())
-        return (self.ats, self.slug.lower())
+    def cache_key(self) -> tuple[str, ...]:
+        from jobscout.services.ats_parse import source_identity_key
+
+        return source_identity_key(
+            self.ats, self.slug, region=self.region, site=self.site,
+        )
 
 
 def load_yaml_sources(path: Path) -> dict[str, Any]:

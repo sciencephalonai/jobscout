@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import random
 import re
@@ -16,18 +17,23 @@ from typing import Any
 from urllib.parse import urlparse
 
 from jobscout.adapters.base import CompliantHttpClient
+from jobscout.services.atomic_io import atomic_write_text
 from jobscout.services.ats_parse import (
     SLUG_ATS_WITH_ADAPTER,
+    cache_key_string,
     careers_page_fetchable,
     detect_ats_embeds_in_html,
+    is_login_path_url,
     is_malformed_slug,
     is_valid_slug_chars,
     parse_ats_url,
     sheet_ats_normalize,
-    source_entry_key,
+    source_identity_key,
 )
+from jobscout.services.safe_careers_fetch import fetch_careers_html
 from jobscout.services.source_probe import (
     PrescreenRow,
+    _jsonl_append_lock,
     classify_probe,
     prescreen_lookup_key,
     probe_ats_board,
@@ -42,7 +48,8 @@ _NO_ADAPTER_ATS = frozenset({
 
 _SUPPORTED = SLUG_ATS_WITH_ADAPTER | frozenset({"workday"})
 
-_HTML_SIZE_CAP = 1_500_000
+# Optional CSV columns used only for reporting — never for filtering.
+_REPORT_ONLY_COLS = ("covered_by_jobscout", "gap")
 
 
 @dataclass
@@ -97,18 +104,61 @@ class ImportCounters:
         self.by_ats.setdefault(ats, Counter())[metric] += n
 
 
+def _decode_csv_bytes(raw: bytes) -> tuple[str, str]:
+    """Decode CSV bytes as utf-8-sig, falling back to cp1252 (reported)."""
+    try:
+        return raw.decode("utf-8-sig"), "utf-8-sig"
+    except UnicodeDecodeError:
+        return raw.decode("cp1252"), "cp1252"
+
+
 def read_sheet_csv(path: Path) -> Iterator[dict[str, str]]:
-    """Yield normalized dict rows from COMBINED_SOURCES-style CSV."""
-    with path.open(newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            yield {
-                "source": (row.get("source") or "").strip(),
-                "type_ats": (row.get("type_ats") or "").strip(),
-                "board_slug_or_url": (row.get("board_slug_or_url") or "").strip(),
-                "lane_owner": (row.get("lane_owner") or "").strip(),
-                "notes": (row.get("notes") or "").strip(),
-            }
+    """Yield normalized dict rows from COMBINED_SOURCES-style CSV.
+
+    Header names and cell values are stripped. Optional
+    ``covered_by_jobscout`` / ``gap`` columns are passed through for reporting
+    only — never used for filtering. One bad row → counted by the caller as
+    ``malformed_skipped`` via :func:`iter_sheet_rows`.
+    """
+    raw = path.read_bytes()
+    text, _enc = _decode_csv_bytes(raw)
+    reader = csv.DictReader(io.StringIO(text))
+    # Strip header names.
+    if reader.fieldnames:
+        reader.fieldnames = [((h or "").strip()) for h in reader.fieldnames]
+    for row in reader:
+        if row is None:
+            continue
+        out: dict[str, str] = {
+            "source": (row.get("source") or "").strip(),
+            "type_ats": (row.get("type_ats") or "").strip(),
+            "board_slug_or_url": (row.get("board_slug_or_url") or "").strip(),
+            "lane_owner": (row.get("lane_owner") or "").strip(),
+            "notes": (row.get("notes") or "").strip(),
+        }
+        for col in _REPORT_ONLY_COLS:
+            if col in (row or {}):
+                out[col] = (row.get(col) or "").strip()
+        yield out
+
+
+def iter_sheet_rows(
+    path: Path,
+    counters: ImportCounters,
+) -> Iterator[dict[str, str]]:
+    """Yield CSV rows; a single bad row bumps ``malformed_skipped`` and continues."""
+    try:
+        rows = list(read_sheet_csv(path))
+    except Exception:  # noqa: BLE001
+        counters.bump("_csv", "malformed_skipped")
+        return
+    for row in rows:
+        try:
+            # Touch required keys — KeyError → malformed.
+            _ = row["type_ats"], row["board_slug_or_url"], row["source"]
+            yield row
+        except Exception:  # noqa: BLE001
+            counters.bump("_csv", "malformed_skipped")
 
 
 def stage_parse_row(row: dict[str, str], counters: ImportCounters) -> list[ParsedCandidate]:
@@ -164,10 +214,18 @@ def stage_detect_row(
     http: CompliantHttpClient,
     counters: ImportCounters,
 ) -> tuple[list[ParsedCandidate], str | None]:
-    """DETECT ATS embeds on custom careers pages. Returns (candidates, seed_name)."""
+    """DETECT ATS embeds on custom careers pages. Returns (candidates, seed_name).
+
+    Skips HTML detection when URL parsing already yielded an ATS slug (M9).
+    Login pages are counted as ``login_page_skipped`` (M8), not silently lost.
+    """
     ats = sheet_ats_normalize(row["type_ats"])
     url = row["board_slug_or_url"]
     name = row["source"] or ""
+
+    # M9: if URL already parsed to an ATS slug, do not also HTML-detect.
+    if url.lower().startswith("http") and parse_ats_url(url) is not None:
+        return [], None
 
     needs_detect = ats == "careers_page" or (
         url.lower().startswith("http") and parse_ats_url(url) is None
@@ -175,28 +233,41 @@ def stage_detect_row(
     if not needs_detect:
         return [], None
 
+    if is_login_path_url(url) or (
+        url.lower().startswith("http") and not careers_page_fetchable(url)
+    ):
+        if url.lower().startswith("http") and is_login_path_url(url):
+            counters.bump("careers_page", "login_page_skipped")
+        else:
+            counters.bump("careers_page", "malformed_skipped")
+        return [], None
+
     if not careers_page_fetchable(url):
         counters.bump("careers_page", "malformed_skipped")
         return [], None
 
-    try:
-        resp = http.get(url)
-    except Exception:  # noqa: BLE001
+    # H2: SSRF-safe fetch (scheme/IP/redirect/byte-cap). CompliantHttpClient
+    # still provides robots/rate-limit for sanctioned API probes elsewhere.
+    result = fetch_careers_html(url)
+    if not result.ok:
         counters.bump("careers_page", "malformed_skipped")
         return [], name or None
 
-    if resp.status_code != 200:
-        counters.bump("careers_page", "malformed_skipped")
-        return [], name or None
-
-    body = (resp.text or "")[:_HTML_SIZE_CAP]
-    embeds = detect_ats_embeds_in_html(body)
+    embeds = detect_ats_embeds_in_html(result.text)
     if not embeds:
         counters.bump("careers_page", "seeds_fallback")
         return [], name or urlparse(url).netloc or None
 
     found: list[ParsedCandidate] = []
+    seen_keys: set[tuple[str, ...]] = set()
     for emb in embeds:
+        key = source_identity_key(
+            emb["ats"], emb["slug"],
+            region=emb.get("region", "wd1"), site=emb.get("site", "External"),
+        )
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         counters.bump(emb["ats"], "detected_from_page")
         found.append(ParsedCandidate(
             ats=emb["ats"],
@@ -212,14 +283,14 @@ def stage_detect_row(
 
 def dedupe_candidates(
     candidates: list[ParsedCandidate],
-    existing_keys: set[tuple[str, str]],
+    existing_keys: set[tuple[str, ...]],
     counters: ImportCounters,
 ) -> list[ParsedCandidate]:
-    """Drop duplicates against config and within the batch."""
-    seen_batch: set[tuple[str, str]] = set()
+    """Drop duplicates against config and within the batch (Workday = triple)."""
+    seen_batch: set[tuple[str, ...]] = set()
     kept: list[ParsedCandidate] = []
     for c in candidates:
-        key = source_entry_key({"ats": c.ats, "slug": c.slug})
+        key = source_identity_key(c.ats, c.slug, region=c.region, site=c.site)
         if key in existing_keys:
             counters.bump(c.ats, "duplicate_of_existing")
             continue
@@ -232,12 +303,25 @@ def dedupe_candidates(
 
 
 def candidate_cache_key(c: ParsedCandidate) -> str:
-    """Stable validate-stage cache key."""
-    if c.ats == "workday":
-        return f"{c.ats}|{c.slug}|{c.region}|{c.site}".lower()
+    """Stable validate-stage cache key (SR slug + Workday site case preserved)."""
+    return cache_key_string(c.ats, c.slug, region=c.region, site=c.site)
+
+
+def _prescreen_titles_for(
+    c: ParsedCandidate,
+    ps: PrescreenRow | None,
+) -> list[str]:
+    """Use prescreen titles only when the record is for exactly this ats+slug."""
+    if ps is None or not ps.titles:
+        return []
+    if ps.ats.lower() != c.ats.lower():
+        return []
     if c.ats == "smartrecruiters":
-        return f"{c.ats}|{c.slug}"
-    return f"{c.ats}|{c.slug}".lower()
+        if ps.slug != c.slug:
+            return []
+    elif ps.slug.lower() != c.slug.lower():
+        return []
+    return list(ps.titles)
 
 
 def _validate_one_candidate(
@@ -250,14 +334,28 @@ def _validate_one_candidate(
     bumps: list[tuple[str, str]] = []
     ps_key = prescreen_lookup_key(c.ats, c.slug)
     ps = (prescreen or {}).get(ps_key)
-    extra_titles = list(ps.titles or []) if ps and ps.titles else []
 
+    # Prescreen dead (404/410 only) may short-circuit import (not --apply).
     if ps is not None and ps.is_known_dead:
         bumps.append((c.ats, "dead"))
         return None, {**c.as_dict(), "class": "dead", "note": "prescreen cache"}, bumps
 
-    probe = probe_ats_board(c.ats, c.slug, http, region=c.region, site=c.site)
-    klass = classify_probe(probe.valid, probe.job_count)
+    try:
+        probe = probe_ats_board(c.ats, c.slug, http, region=c.region, site=c.site)
+    except Exception as exc:  # noqa: BLE001 — one failing worker never aborts
+        bumps.append((c.ats, "probe_unknown"))
+        return None, {
+            **c.as_dict(), "class": "unknown", "note": f"worker error: {exc}",
+        }, bumps
+
+    klass = classify_probe(probe)
+    if klass == "unknown":
+        bumps.append((c.ats, "probe_unknown"))
+        return None, {
+            **c.as_dict(), "class": "unknown",
+            "note": probe.error or "transient",
+            "http_status": str(probe.http_status or ""),
+        }, bumps
     if klass == "dead":
         bumps.append((c.ats, "dead"))
         return None, {**c.as_dict(), "class": klass}, bumps
@@ -266,7 +364,9 @@ def _validate_one_candidate(
         return None, {**c.as_dict(), "class": klass, "jobs": 0}, bumps
 
     titles = [probe.sample_title] if probe.sample_title else []
-    titles.extend(extra_titles)
+    # Prescreen titles only when live sample unavailable AND exact ats+slug match.
+    if not titles:
+        titles.extend(_prescreen_titles_for(c, ps))
     drop, reason = is_staffing_board(c.company_name, c.slug, staffing_blocklist, titles)
     if drop:
         bumps.append((c.ats, "staffing_dropped"))
@@ -286,8 +386,13 @@ def validate_candidates(
     workers: int = 1,
     validate_cache: dict[str, Any] | None = None,
     validate_cache_path: Path | None = None,
+    retry_unknown: bool = False,
 ) -> tuple[list[ParsedCandidate], list[dict[str, Any]]]:
-    """VALIDATE + FILTER STAFFING; keep live_jobs only for writes."""
+    """VALIDATE + FILTER STAFFING; keep live_jobs only for writes.
+
+    ``unknown`` rows are never cached as final: on ``--resume`` they are
+    re-probed. ``retry_unknown`` forces re-probe of cached unknown entries.
+    """
     live: list[ParsedCandidate] = []
     report_rows: list[dict[str, Any]] = []
     cache = validate_cache if validate_cache is not None else {}
@@ -309,8 +414,17 @@ def validate_candidates(
     pending: list[ParsedCandidate] = []
     for c in candidates:
         key = candidate_cache_key(c)
-        if key in cache:
-            apply_cached(cache[key])
+        entry = cache.get(key)
+        if entry is not None:
+            cached_class = str((entry.get("report_row") or {}).get("class") or "")
+            # unknown is never final — always re-probe.
+            if cached_class == "unknown":
+                pending.append(c)
+                continue
+            if retry_unknown and cached_class == "unknown":
+                pending.append(c)
+                continue
+            apply_cached(entry)
         else:
             pending.append(c)
 
@@ -329,7 +443,16 @@ def validate_candidates(
         with ThreadPoolExecutor(max_workers=pool_workers) as pool:
             futs = {pool.submit(work, c): c for c in pending}
             for fut in as_completed(futs):
-                results.append(fut.result())
+                try:
+                    results.append(fut.result())
+                except Exception as exc:  # noqa: BLE001
+                    c = futs[fut]
+                    key = candidate_cache_key(c)
+                    results.append((
+                        key, None,
+                        {**c.as_dict(), "class": "unknown", "note": str(exc)},
+                        [(c.ats, "probe_unknown")],
+                    ))
 
     for key, live_c, row, bumps in results:
         with lock:
@@ -338,7 +461,8 @@ def validate_candidates(
             report_rows.append(row)
             if live_c is not None:
                 live.append(live_c)
-        if validate_cache_path is not None:
+        # Do not cache unknown as final (C1) — skip write so --resume re-probes.
+        if validate_cache_path is not None and row.get("class") != "unknown":
             payload = {
                 "key": key,
                 "report_row": row,
@@ -370,7 +494,12 @@ def reverify_prescreen_sample(
     for ats, rows in by_ats.items():
         sample = rows if len(rows) <= per_ats else random.sample(rows, per_ats)
         for ps in sample:
-            probe = probe_ats_board(ats, ps.slug, http)
+            # M8: pass Workday region/site from the prescreen row when present.
+            probe = probe_ats_board(
+                ats, ps.slug, http,
+                region=ps.region or "wd1",
+                site=ps.site or "External",
+            )
             live = probe.valid and probe.job_count >= 1
             ps_live = ps.jobs >= 1 or str(ps.status).startswith("2")
             checked += 1
@@ -422,8 +551,10 @@ def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
     if not clean or dry_run:
         return len(clean)
     existing: set[str] = set()
+    prior = ""
     if path.exists():
-        for line in path.read_text().splitlines():
+        prior = path.read_text()
+        for line in prior.splitlines():
             s = line.strip()
             if s and not s.startswith("#"):
                 existing.add(_seed_dedupe_key(s))
@@ -433,11 +564,13 @@ def append_company_seeds(path: Path, names: list[str], *, dry_run: bool) -> int:
     from datetime import date
 
     hdr = f"# appended by extract_ats_from_urls.py on {date.today().isoformat()}\n"
-    with path.open("a") as f:
-        f.write(hdr)
-        for n in to_add:
-            f.write(n + "\n")
-        f.flush()
+    buf = prior
+    if buf and not buf.endswith("\n"):
+        buf += "\n"
+    buf += hdr
+    for n in to_add:
+        buf += n + "\n"
+    atomic_write_text(path, buf)
     return len(to_add)
 
 
@@ -455,14 +588,19 @@ def load_stage_cache(path: Path) -> dict[str, Any]:
             continue
         key = str(row.get("key", ""))
         if key:
+            # unknown is never a final cache hit
+            if str((row.get("report_row") or {}).get("class") or "") == "unknown":
+                continue
+            if str(row.get("class") or "") == "unknown":
+                continue
             out[key] = row
     return out
 
 
 def save_stage_cache_row(path: Path, key: str, payload: dict[str, Any]) -> None:
-    """Append one stage cache row (crash-safe: append + flush)."""
+    """Append one stage cache row (thread-safe: lock + append + flush)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with _jsonl_append_lock, path.open("a") as f:
         f.write(json.dumps({"key": key, **payload}, ensure_ascii=False) + "\n")
         f.flush()
 

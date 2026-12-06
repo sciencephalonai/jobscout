@@ -214,10 +214,11 @@ class TestCompanySeedsAppend:
 
 
 class TestPrescreenStaffingTitles:
-    def test_prescreen_titles_feed_staffing_without_network(self, monkeypatch):
+    def test_prescreen_titles_feed_staffing_when_live_sample_missing(self, monkeypatch):
+        # H4: prescreen titles only when live sample unavailable + exact ats+slug.
         monkeypatch.setattr(
             "jobscout.services.sheet_import.probe_ats_board",
-            lambda *a, **k: ProbeResult(valid=True, job_count=1, sample_title="Engineer"),
+            lambda *a, **k: ProbeResult(valid=True, job_count=1, sample_title=None),
         )
         counters = ImportCounters()
         c = ParsedCandidate("greenhouse", "acme", "Acme", "", "parsed_from_url")

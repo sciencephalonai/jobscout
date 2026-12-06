@@ -2,6 +2,12 @@
 
 Single source for URL patterns used by ``extract_ats_from_urls.py`` and the API
 ``parse_company_url`` helper (imported from here to avoid drift).
+
+Identity keys (inventory / cache / dedupe / append / apply / registry projection):
+use :func:`source_identity_key` / :func:`cache_key_string` everywhere — do not
+hand-roll lowercasing. SmartRecruiters tokens are case-sensitive; other slug ATS
+fold case; Workday identity is ``(tenant, region, site)`` (see
+:func:`source_identity_key` docstring).
 """
 
 from __future__ import annotations
@@ -21,6 +27,22 @@ _JUNK_SLUG_RE = re.compile(
     r"^(\.+|%20|adapter:|zuvaAS|\.\.\.)$|^\s*$",
     re.IGNORECASE,
 )
+
+# Path-segment login markers (do NOT match /authors, /authentic-jobs, …).
+_LOGIN_PATH_RE = re.compile(
+    r"(?:^|/)"
+    r"(?:login|sign-?in|auth|sso|oauth|password|register|account/create)"
+    r"(?:/|$|\?|#)",
+    re.IGNORECASE,
+)
+
+# Path tokens that must never be treated as board slugs.
+_RESERVED_SLUGS = frozenset({
+    "embed", "job_board", "v1", "jobs", "api", "www", "app", "cdn",
+    "status", "support", "blog", "help",
+})
+
+_SUBDOMAIN_ATS = frozenset({"recruitee", "breezy", "teamtailor", "personio"})
 
 _URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("greenhouse", re.compile(
@@ -56,41 +78,81 @@ _URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("polymer", re.compile(r"^https?://jobs\.polymer\.co/([A-Za-z0-9._-]+)(?:/|$)")),
 ]
 
+# Anchored Workday URL matcher (full URL strings).
 _WORKDAY_URL_RE = re.compile(
     r"^https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/"
     r"(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)"
 )
 
-# Embedded-board detection (careers pages) — order matters for greedy alternation.
-_EMBED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("greenhouse", re.compile(
-        r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/"
-        r"(?:embed/job_board\?for=|v1/boards/)?([A-Za-z0-9._-]+)",
+# Unanchored Workday matcher for mid-document HTML (hrefs, plain text, JSON).
+_WORKDAY_HTML_RE = re.compile(
+    r"https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/"
+    r"(?:[a-z]{2}-[A-Z]{2}/)?([^/?#\"'\s>]+)",
+    re.IGNORECASE,
+)
+
+# Greenhouse embed: read for=/board= BEFORE any path-token capture.
+_GH_EMBED_FOR_RE = re.compile(
+    r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/"
+    r"embed/job_board\?(?:[^\"'\s<>]*?)/(?:for|board)=([A-Za-z0-9._-]+)"
+    r"|"
+    r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/"
+    r"embed/job_board\?(?:[^\"'\s<>]*?)(?:^|[?&])(?:for|board)=([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+_GH_EMBED_FOR_SIMPLE = re.compile(
+    r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/"
+    r"embed/job_board\?[^\"'\s<>]*?(?:for|board)=([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+_GH_BOARDS_PATH_RE = re.compile(
+    r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/"
+    r"(?:v1/boards/)?([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+
+# Subdomain ATS: require a URL boundary so emails / www.cdn.status hosts fail.
+_SUBDOMAIN_EMBED: list[tuple[str, re.Pattern[str]]] = [
+    ("recruitee", re.compile(
+        r"(?<![A-Za-z0-9@._-])https?://([A-Za-z0-9-]+)\.recruitee\.com(?:[/\"'\s>]|$)",
         re.IGNORECASE,
     )),
-    ("greenhouse", re.compile(r"gh_jid[=:]?\s*['\"]?\d+", re.IGNORECASE)),  # marker only
+    ("breezy", re.compile(
+        r"(?<![A-Za-z0-9@._-])https?://([A-Za-z0-9-]+)\.breezy\.hr(?:[/\"'\s>]|$)",
+        re.IGNORECASE,
+    )),
+    ("teamtailor", re.compile(
+        r"(?<![A-Za-z0-9@._-])https?://([A-Za-z0-9-]+)\.teamtailor\.com(?:[/\"'\s>]|$)",
+        re.IGNORECASE,
+    )),
+    ("personio", re.compile(
+        r"(?<![A-Za-z0-9@._-])https?://([A-Za-z0-9-]+)\.jobs\.personio\.(?:de|com)"
+        r"(?:[/\"'\s>]|$)",
+        re.IGNORECASE,
+    )),
+]
+
+_EMBED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("lever", re.compile(r"jobs(?:\.eu)?\.lever\.co/([A-Za-z0-9._-]+)", re.IGNORECASE)),
     ("ashby", re.compile(r"jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)", re.IGNORECASE)),
     ("workable", re.compile(r"apply\.workable\.com/([A-Za-z0-9._-]+)", re.IGNORECASE)),
     ("smartrecruiters", re.compile(
         r"(?:jobs|careers)\.smartrecruiters\.com/([A-Za-z0-9._-]+)", re.IGNORECASE
     )),
-    ("recruitee", re.compile(r"([A-Za-z0-9-]+)\.recruitee\.com", re.IGNORECASE)),
     ("rippling", re.compile(r"ats\.rippling\.com/([A-Za-z0-9._-]+)", re.IGNORECASE)),
-    ("breezy", re.compile(r"([A-Za-z0-9-]+)\.breezy\.hr", re.IGNORECASE)),
-    ("teamtailor", re.compile(r"([A-Za-z0-9-]+)\.teamtailor\.com", re.IGNORECASE)),
-    ("personio", re.compile(
-        r"([A-Za-z0-9-]+)\.jobs\.personio\.(?:de|com)", re.IGNORECASE
-    )),
     ("trakstar_hire", re.compile(
         r"([A-Za-z0-9-]+)\.(?:hire\.trakstar\.com|recruiterbox\.com)", re.IGNORECASE
     )),
     ("polymer", re.compile(r"jobs\.polymer\.co/([A-Za-z0-9._-]+)", re.IGNORECASE)),
 ]
 
-_LOGIN_PATH_RE = re.compile(
-    r"(login|sign-?in|auth|sso|oauth|password|register|account/create)",
-    re.IGNORECASE,
+_NON_BOARD_HOST_MARKERS = (
+    "support.greenhouse.io",
+    "developers.greenhouse.io",
+    "learn.greenhouse.io",
+    "www.greenhouse.io/",
+    "greenhouse.io/blog",
+    "greenhouse.io/resources",
 )
 
 
@@ -107,16 +169,6 @@ def normalize_url(url: str) -> str:
             host, path = rest, ""
         return f"{scheme.lower()}://{host.lower()}{path}"
     return u
-
-
-_NON_BOARD_HOST_MARKERS = (
-    "support.greenhouse.io",
-    "developers.greenhouse.io",
-    "learn.greenhouse.io",
-    "www.greenhouse.io/",
-    "greenhouse.io/blog",
-    "greenhouse.io/resources",
-)
 
 
 def is_malformed_slug(slug: str) -> bool:
@@ -136,23 +188,59 @@ def is_valid_slug_chars(slug: str) -> bool:
     s = (slug or "").strip()
     if is_malformed_slug(s):
         return False
+    if s.lower() in _RESERVED_SLUGS:
+        return False
     return bool(_SLUG_CHAR_RE.match(s))
 
 
 def parse_ats_url(url: str) -> dict[str, str] | None:
     """Extract ``{ats, slug[, region, site]}`` from a job or careers URL."""
-    url = normalize_url(url)
-    if not url.lower().startswith(("http://", "https://")):
+    # Preserve query for Greenhouse embed ?for= before normalize strips it.
+    raw = url.strip()
+    raw_lower = raw.lower()
+    if "greenhouse.io/embed/job_board" in raw_lower and ("for=" in raw_lower or "board=" in raw_lower):
+        m = _GH_EMBED_FOR_SIMPLE.search(raw)
+        if m and is_valid_slug_chars(m.group(1)):
+            return {"ats": "greenhouse", "slug": m.group(1)}
+
+    url_n = normalize_url(raw)
+    if not url_n.lower().startswith(("http://", "https://")):
         return None
-    workday_match = _WORKDAY_URL_RE.match(url)
+    workday_match = _WORKDAY_URL_RE.match(url_n)
     if workday_match:
         tenant, region, site = workday_match.groups()
         return {"ats": "workday", "slug": tenant, "region": region, "site": site}
     for ats, pattern in _URL_PATTERNS:
-        match = pattern.match(url)
+        match = pattern.match(url_n)
         if match:
-            return {"ats": ats, "slug": match.group(1)}
+            slug = match.group(1)
+            if ats in _SUBDOMAIN_ATS and slug.lower() in _RESERVED_SLUGS:
+                return None
+            if (
+                not is_valid_slug_chars(slug)
+                and ats != "smartrecruiters"
+                and not _SLUG_CHAR_RE.match(slug)
+            ):
+                return None
+            return {"ats": ats, "slug": slug}
     return None
+
+
+def _greenhouse_context_ok(match: re.Match[str], html: str) -> bool:
+    """Accept Greenhouse only with a real boards host or embed for= nearby."""
+    span = match.span()
+    start = max(0, span[0] - 96)
+    end = min(len(html), span[1] + 96)
+    ctx = html[start:end].lower()
+    for bad in _NON_BOARD_HOST_MARKERS:
+        if bad in ctx:
+            return False
+    if "embed/job_board" in ctx and ("for=" in ctx or "board=" in ctx):
+        return True
+    # Reject bare "boards" word coincidences without a greenhouse boards host.
+    return bool(re.search(
+        r"(?:boards(?:\.eu)?|job-boards(?:\.eu)?)\.greenhouse\.io/", ctx,
+    ))
 
 
 def _embed_match_allowed(ats: str, match: re.Match[str], html: str) -> bool:
@@ -167,56 +255,106 @@ def _embed_match_allowed(ats: str, match: re.Match[str], html: str) -> bool:
     if ats == "lever" and "jobs.lever.co/" not in ctx and "jobs.eu.lever.co/" not in ctx:
         return False
     if ats == "greenhouse":
-        if "embed/job_board?for=" in ctx or "boards" in ctx or "job-boards" in ctx:
-            return True
-        if "for=" in ctx and "embed/job_board" not in ctx:
-            return False
+        return _greenhouse_context_ok(match, html)
     return not (ats == "smartrecruiters" and "smartrecruiters.com/" not in ctx)
+
+
+def _slug_ok_for_ats(ats: str, slug: str) -> bool:
+    if not slug or slug.lower() in _RESERVED_SLUGS:
+        return False
+    if ats in _SUBDOMAIN_ATS and slug.lower() in {"www", "status", "cdn", "app", "api"}:
+        return False
+    return is_valid_slug_chars(slug)
 
 
 def detect_ats_embeds_in_html(html: str) -> list[dict[str, str]]:
     """Find ATS board slugs embedded in iframes, scripts, links, or inline JSON."""
     found: list[dict[str, str]] = []
-    seen: set[tuple[str, str]] = set()
+    # Workday seen key includes region+site so two sites of one tenant both keep.
+    seen: set[tuple[str, ...]] = set()
 
-    workday_matches = _WORKDAY_URL_RE.finditer(html)
-    for m in workday_matches:
-        if not _embed_match_allowed("workday", m, html):
+    for m in _WORKDAY_HTML_RE.finditer(html):
+        tenant, region, site = m.group(1), m.group(2), m.group(3)
+        key = source_identity_key("workday", tenant, region=region, site=site)
+        if key in seen:
             continue
-        tenant, region, site = m.groups()
-        key = ("workday", tenant.lower())
-        if key not in seen:
+        seen.add(key)
+        found.append({
+            "ats": "workday", "slug": tenant, "region": region, "site": site,
+        })
+
+    # Greenhouse embed ?for= first so path token "embed" is never captured.
+    for m in _GH_EMBED_FOR_SIMPLE.finditer(html):
+        slug = m.group(1)
+        if not _slug_ok_for_ats("greenhouse", slug):
+            continue
+        if not _greenhouse_context_ok(m, html):
+            continue
+        key = source_identity_key("greenhouse", slug)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({"ats": "greenhouse", "slug": slug})
+
+    for m in _GH_BOARDS_PATH_RE.finditer(html):
+        slug = m.group(1)
+        if slug.lower() == "embed":
+            continue
+        if not _slug_ok_for_ats("greenhouse", slug):
+            continue
+        if not _greenhouse_context_ok(m, html):
+            continue
+        key = source_identity_key("greenhouse", slug)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({"ats": "greenhouse", "slug": slug})
+
+    for ats, pattern in _SUBDOMAIN_EMBED:
+        for m in pattern.finditer(html):
+            slug = m.group(1)
+            if not _slug_ok_for_ats(ats, slug):
+                continue
+            key = source_identity_key(ats, slug)
+            if key in seen:
+                continue
             seen.add(key)
-            found.append({
-                "ats": "workday", "slug": tenant, "region": region, "site": site,
-            })
+            found.append({"ats": ats, "slug": slug})
 
     for ats, pattern in _EMBED_PATTERNS:
-        if ats == "greenhouse" and "gh_jid" in pattern.pattern:
-            continue
         for m in pattern.finditer(html):
             if not (m.lastindex and m.group(1)):
                 continue
             if not _embed_match_allowed(ats, m, html):
                 continue
             slug = m.group(1)
-            if not is_valid_slug_chars(slug):
+            if not _slug_ok_for_ats(ats, slug):
                 continue
-            key = (ats, slug.lower())
+            key = source_identity_key(ats, slug)
             if key in seen:
                 continue
             seen.add(key)
-            entry: dict[str, str] = {"ats": ats, "slug": slug}
-            found.append(entry)
+            found.append({"ats": ats, "slug": slug})
     return found
 
 
 def careers_page_fetchable(url: str) -> bool:
-    """Skip URLs that are not plain http(s) careers pages."""
-    u = normalize_url(url)
+    """Skip URLs that are not plain http(s) careers pages (login paths excluded)."""
+    u = (url or "").strip()
     if not u.lower().startswith(("http://", "https://")):
         return False
-    return _LOGIN_PATH_RE.search(u) is None
+    # Check login on path segments of the normalized URL (query kept for markers).
+    try:
+        from urllib.parse import urlparse
+        path_q = (urlparse(u).path or "") + ("?" + urlparse(u).query if urlparse(u).query else "")
+    except Exception:  # noqa: BLE001
+        path_q = u
+    return _LOGIN_PATH_RE.search(path_q) is None
+
+
+def is_login_path_url(url: str) -> bool:
+    """True when *url* looks like an auth/login page (path-segment anchored)."""
+    return not careers_page_fetchable(url) and (url or "").lower().startswith(("http://", "https://"))
 
 
 def sheet_ats_normalize(type_ats: str) -> str:
@@ -230,17 +368,68 @@ def sheet_ats_normalize(type_ats: str) -> str:
     return aliases.get(t, t)
 
 
-def source_entry_key(parsed: dict[str, Any]) -> tuple[str, str]:
-    """Dedup key (ats, slug) — SmartRecruiters keeps case-sensitive slug."""
-    ats = str(parsed["ats"]).lower()
-    slug = str(parsed["slug"])
-    if ats == "smartrecruiters":
-        return (ats, slug)
-    return (ats, slug.lower())
+def source_identity_key(
+    ats: str,
+    slug: str,
+    *,
+    region: str = "wd1",
+    site: str = "External",
+) -> tuple[str, ...]:
+    """Canonical identity for inventory, cache, dedupe, append, apply.
+
+    - SmartRecruiters: ``(ats, slug)`` with slug case preserved (API is
+      case-sensitive).
+    - Other slug ATS: ``(ats, slug.lower())``.
+    - Workday: ``(ats, tenant.lower(), region.lower(), site.lower())``.
+      Tenant and region are case-insensitive. Site is stored as given in YAML
+      but compared case-insensitively here because Workday CXS resolves the
+      same board under case variants of the site path; two sites that differ
+      only by case are treated as one board for dedupe/remove.
+    """
+    ats_l = (ats or "").strip().lower()
+    slug_s = (slug or "").strip()
+    if ats_l == "workday":
+        return (
+            ats_l,
+            slug_s.lower(),
+            (region or "wd1").strip().lower(),
+            (site or "External").strip().lower(),
+        )
+    if ats_l == "smartrecruiters":
+        return (ats_l, slug_s)
+    return (ats_l, slug_s.lower())
+
+
+def cache_key_string(
+    ats: str,
+    slug: str,
+    *,
+    region: str = "",
+    site: str = "",
+) -> str:
+    """Stable resume/cache key string — never lowercases SR slug or Workday site."""
+    ats_l = (ats or "").strip().lower()
+    slug_s = (slug or "").strip()
+    if ats_l == "workday":
+        return (
+            f"workday|{slug_s.lower()}|"
+            f"{(region or 'wd1').strip().lower()}|{(site or 'External').strip()}"
+        )
+    if ats_l == "smartrecruiters":
+        return f"smartrecruiters|{slug_s}"
+    return f"{ats_l}|{slug_s.lower()}"
+
+
+def source_entry_key(parsed: dict[str, Any]) -> tuple[str, ...]:
+    """Dedup key from a parsed dict (``ats``/``slug`` + optional Workday fields)."""
+    return source_identity_key(
+        str(parsed["ats"]),
+        str(parsed["slug"]),
+        region=str(parsed.get("region") or "wd1"),
+        site=str(parsed.get("site") or "External"),
+    )
 
 
 def preserve_probe_slug(ats: str, slug: str) -> str:
     """Return slug token as required by the remote board API."""
-    if ats == "smartrecruiters":
-        return slug.strip()
     return slug.strip()

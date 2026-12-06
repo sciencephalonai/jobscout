@@ -28,7 +28,9 @@ class TestClassifyProbe:
     def test_buckets(self):
         assert classify_probe(True, 3) == "live_jobs"
         assert classify_probe(True, 0) == "live_zero"
-        assert classify_probe(False, 0) == "dead"
+        assert classify_probe(False, 0, http_status=404) == "dead"
+        assert classify_probe(False, 0, http_status=500) == "unknown"
+        assert classify_probe(False, 0) == "unknown"
 
 
 class TestValidateOneSlug:
@@ -51,14 +53,24 @@ class TestValidateOneSlug:
         assert vr.class_ == "wrong_slug"
         assert vr.suggested_slug == "acme"
 
-    def test_prescreen_skips_probe(self):
+    def test_prescreen_never_sole_evidence_for_configured(self, monkeypatch):
+        """C2: configured sources are always live-probed before dead/apply."""
         from jobscout.services.source_probe import PrescreenRow
 
-        row = SourceSlugRow(ats="greenhouse", slug="deadco", source_file="x.yaml")
+        row = SourceSlugRow(ats="greenhouse", slug="deadco", source_file="sources.yaml")
         ps = {("greenhouse", "deadco"): PrescreenRow("greenhouse", "deadco", "404")}
+        calls: list[str] = []
+
+        def fake_probe(ats, slug, http, **kw):
+            calls.append(slug)
+            return ProbeResult(valid=False, http_status=404, error="HTTP 404")
+
+        monkeypatch.setattr(
+            "jobscout.services.source_validation.probe_ats_board", fake_probe,
+        )
         vr = validate_one_slug(row, MagicMock(), ps)
+        assert calls and calls[0] == "deadco"  # live probe happened (not prescreen-only)
         assert vr.class_ == "dead"
-        assert "prescreen" in vr.note
 
 
 class TestApplyRepairs:
