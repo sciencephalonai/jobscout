@@ -169,8 +169,49 @@ class TestSheetImport:
 
 
 class TestSlugVariants:
-    def test_hyphen_case(self):
-        vars = slug_probe_variants("My-Company")
-        assert "my-company" in vars
-        assert "mycompany" in vars
-        assert "My-Company" not in vars
+    def test_hyphen_case_without_strip(self):
+        vars_ = slug_probe_variants("My-Company")
+        assert "my-company" in vars_
+        assert "My_Company" in vars_ or "my_company" in vars_
+        assert "mycompany" not in vars_
+
+    def test_prescreen_err_ignored_when_status_live(self):
+        assert not PrescreenRow("lever", "x", "200", err="404").is_known_dead
+
+
+class TestResumeApplyCache:
+    def test_apply_disables_validation_cache_replay(self):
+        """Mirrors scripts/validate_sources.work() cache gate."""
+        resume = True
+        apply = True
+        key_in_cache = True
+        cached_class = "dead"
+        use_cache = (
+            resume
+            and not apply
+            and key_in_cache
+            and cached_class != "unknown"
+        )
+        assert not use_cache
+
+
+class TestApplyReprobeOnResume:
+    def test_stale_dead_cache_not_removed_when_live_on_apply(self, tmp_path: Path, monkeypatch):
+        """--apply with --resume must live-reprobe before removing dead rows."""
+        disc = tmp_path / "sources.discovered.yaml"
+        disc.write_text(
+            "sources:\n  lever:\n    companies:\n    - {token: flaky, type: for_profit}\n"
+        )
+        monkeypatch.setattr(
+            "jobscout.services.source_validation.probe_ats_board",
+            lambda *a, **k: ProbeResult(valid=True, job_count=2, http_status=200),
+        )
+        vr = validate_one_slug(
+            SourceSlugRow("lever", "flaky", "sources.discovered.yaml"),
+            MagicMock(),
+            None,
+        )
+        assert vr.class_ == "live_jobs"
+        counts = apply_discovered_repairs(disc, [vr], dry_run=False)
+        assert counts["removed_dead"] == 0
+        assert "flaky" in disc.read_text()

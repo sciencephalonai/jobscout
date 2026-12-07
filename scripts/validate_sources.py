@@ -118,7 +118,13 @@ def main() -> int:
 
     def work(row) -> ValidationRow:
         key = cache_key_for_row(row)
-        if key in cache and str(cache[key].get("class") or "") != "unknown":
+        use_cache = (
+            args.resume
+            and not args.apply
+            and key in cache
+            and str(cache[key].get("class") or "") != "unknown"
+        )
+        if use_cache:
             c = cache[key]
             return ValidationRow(
                 ats=c["ats"],
@@ -167,9 +173,18 @@ def main() -> int:
         for r in unknowns[:20]:
             print(f"  unknown {r.ats}/{r.slug}: {r.note}")
 
-    existing_rows = [r for r in validated if "sources.discovered" not in r.source_file
-                     and not r.source_file.endswith("candidate")]
-    new_rows = [r for r in validated if r not in existing_rows]
+    existing_rows = [
+        r for r in validated
+        if "sources.discovered" not in r.source_file
+        and not r.source_file.endswith("candidate")
+        and not r.source_file.endswith("sources.discovered.yaml")
+    ]
+    new_rows = [
+        r for r in validated
+        if r.source_file.endswith("sources.discovered.yaml")
+        or "sources.discovered" in r.source_file
+        or r.source_file.endswith("candidate")
+    ]
     if new_rows:
         print("Candidate/new entries:", summarize_rows(new_rows)["by_class"])
     else:

@@ -381,7 +381,7 @@ def _probe_workday(
         titles = [str(j.get("title") or "") for j in jobs]
         return _status_result(r, valid=True, job_count=total,
                               sample_title=titles[0] if titles else None)
-    if r.status_code in (429, 503) or r.status_code >= 400:
+    if r.status_code in _TRANSIENT_HTTP or r.status_code in (429, 503) or r.status_code >= 500:
         with _workday_fail_lock:
             _workday_fail_streak[key] = streak + 1
     return _status_result(r, valid=False, error=f"HTTP {r.status_code}")
@@ -391,7 +391,7 @@ def slug_probe_variants(slug: str, *, ats: str = "") -> list[str]:
     """Generate hyphen/underscore variants for wrong_slug recovery.
 
     Policy: variants are mechanical transforms of the *same* token (case fold,
-    hyphen↔underscore, hyphen strip). They are never a different company name.
+    hyphen↔underscore). Hyphen-stripping (``open-ai`` → ``openai``) is forbidden.
     SmartRecruiters tokens are case-sensitive — case is never changed for that
     ATS. Callers must only invoke this after a confirmed HTTP 404/410, and must
     require the variant to be live with ``job_count >= 1``.
@@ -410,12 +410,7 @@ def slug_probe_variants(slug: str, *, ats: str = "") -> list[str]:
         add(base.lower())
         add(base.upper())
     if "-" in base:
-        if ats_l == "smartrecruiters":
-            add(base.replace("-", ""))
-            add(base.replace("-", "_"))
-        else:
-            add(base.lower().replace("-", ""))
-            add(base.replace("-", "_"))
+        add(base.replace("-", "_"))
     if "_" in base:
         add(base.replace("_", "-"))
     return variants
@@ -443,8 +438,9 @@ class PrescreenRow:
         st = str(self.status).strip().lower()
         if st in ("404", "410"):
             return True
-        if st.isdigit() and int(st) in _DEAD_HTTP:
-            return True
+        if st.isdigit():
+            # Non-dead status codes stand alone — err text must not override.
+            return int(st) in _DEAD_HTTP
         err_l = (self.err or "").strip().lower()
         return err_l in ("404", "410", "http 404", "http 410")
 

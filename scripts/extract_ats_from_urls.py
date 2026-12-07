@@ -20,6 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
+from jobscout.services.ats_parse import parse_ats_url  # noqa: E402
 from jobscout.services.discovered_yaml import append_discovered_entries  # noqa: E402
 from jobscout.services.registry import _existing_source_keys  # noqa: E402
 from jobscout.services.sheet_import import (  # noqa: E402
@@ -83,6 +84,11 @@ def main() -> int:
         action="store_true",
         help="re-probe candidates previously classed unknown (never cached as final)",
     )
+    ap.add_argument(
+        "--refetch-legacy-seeds",
+        action="store_true",
+        help="re-run detect for cached rows that only fell back to seeds (legacy/no-outcome)",
+    )
     args = ap.parse_args()
 
     dry_run = not args.write
@@ -118,47 +124,78 @@ def main() -> int:
                 prescreen, http, per_ats=args.reverify_sample, seed=args.seed,
             )
 
+        def _should_replay_detect(entry: dict) -> bool:
+            """Return True when a cached detect row may be replayed (skip live detect)."""
+            outcome = entry.get("outcome")
+            if args.retry_unknown and outcome == "fetch_failed":
+                return False
+            if not args.refetch_legacy_seeds:
+                return True
+            # Legacy cache rows have no outcome but a seed_name.
+            return not (outcome == "seeds_fallback" or (outcome is None and entry.get("seed_name")))
+
         for _i, row in enumerate(read_sheet_csv(args.csv)):
             row_key = f"{row['type_ats']}|{row['board_slug_or_url']}|{row['source']}"
+            try:
+                if row_key in parse_cache:
+                    entry = parse_cache[row_key]
+                    for raw in entry.get("candidates") or []:
+                        candidates.append(ParsedCandidate.from_dict(raw))
+                    replay_counter_bumps(counters, entry.get("bumps") or [])
+                else:
+                    snap = counter_snapshot(counters)
+                    parsed = stage_parse_row(row, counters)
+                    candidates.extend(parsed)
+                    save_stage_cache_row(parse_cache_path, row_key, {
+                        "candidates": [p.as_dict() for p in parsed],
+                        "bumps": collect_bumps_since(counters, snap),
+                    })
+                    parse_cache[row_key] = {"candidates": [p.as_dict() for p in parsed]}
 
-            if row_key in parse_cache:
-                entry = parse_cache[row_key]
-                for raw in entry.get("candidates") or []:
-                    candidates.append(ParsedCandidate.from_dict(raw))
-                replay_counter_bumps(counters, entry.get("bumps") or [])
-            else:
-                snap = counter_snapshot(counters)
-                parsed = stage_parse_row(row, counters)
-                candidates.extend(parsed)
-                save_stage_cache_row(parse_cache_path, row_key, {
-                    "candidates": [p.as_dict() for p in parsed],
-                    "bumps": collect_bumps_since(counters, snap),
-                })
-                parse_cache[row_key] = {"candidates": [p.as_dict() for p in parsed]}
-
-            if row_key in detect_cache:
-                entry = detect_cache[row_key]
-                for raw in entry.get("candidates") or []:
-                    candidates.append(ParsedCandidate.from_dict(raw))
-                replay_counter_bumps(counters, entry.get("bumps") or [])
-                sn = entry.get("seed_name")
-                if sn:
-                    seed_names.append(str(sn))
-            else:
-                snap = counter_snapshot(counters)
-                detected, seed = stage_detect_row(row, http, counters)
-                candidates.extend(detected)
-                if seed:
-                    seed_names.append(seed)
-                save_stage_cache_row(detect_cache_path, row_key, {
-                    "candidates": [p.as_dict() for p in detected],
-                    "seed_name": seed,
-                    "bumps": collect_bumps_since(counters, snap),
-                })
-                detect_cache[row_key] = {
-                    "candidates": [p.as_dict() for p in detected],
-                    "seed_name": seed,
-                }
+                if row_key in detect_cache and _should_replay_detect(detect_cache[row_key]):
+                    entry = detect_cache[row_key]
+                    for raw in entry.get("candidates") or []:
+                        candidates.append(ParsedCandidate.from_dict(raw))
+                    replay_counter_bumps(counters, entry.get("bumps") or [])
+                    if entry.get("outcome") == "seeds_fallback" or (
+                        entry.get("outcome") is None and entry.get("seed_name")
+                    ):
+                        sn = entry.get("seed_name")
+                        if sn:
+                            seed_names.append(str(sn))
+                else:
+                    snap = counter_snapshot(counters)
+                    detected, seed = stage_detect_row(row, http, counters)
+                    candidates.extend(detected)
+                    if seed:
+                        seed_names.append(seed)
+                    url_val = row["board_slug_or_url"]
+                    already_parsed = (
+                        url_val.lower().startswith("http")
+                        and parse_ats_url(url_val) is not None
+                    )
+                    if detected:
+                        outcome = "detected_from_page"
+                    elif seed:
+                        outcome = "seeds_fallback"
+                    elif already_parsed:
+                        outcome = "skipped_parsed_url"
+                    else:
+                        outcome = "fetch_failed"
+                    save_stage_cache_row(detect_cache_path, row_key, {
+                        "candidates": [p.as_dict() for p in detected],
+                        "seed_name": seed,
+                        "outcome": outcome,
+                        "bumps": collect_bumps_since(counters, snap),
+                    })
+                    detect_cache[row_key] = {
+                        "candidates": [p.as_dict() for p in detected],
+                        "seed_name": seed,
+                        "outcome": outcome,
+                    }
+            except Exception as exc:  # noqa: BLE001 — one bad CSV row must not abort the run
+                counters.bump("_csv", "malformed_skipped")
+                print(f"malformed row skipped ({row_key}): {exc}", file=sys.stderr)
 
         candidates = dedupe_candidates(candidates, existing_keys, counters)
         blocklist = load_staffing_blocklist(args.staffing_blocklist)
@@ -214,7 +251,9 @@ def _preview_added(slug_like, workday) -> list[str]:
         workday,
         key=lambda x: (str(x.get("tenant") or ""), str(x.get("region") or ""), str(x.get("site") or "")),
     ):
-        added.append(f"workday/{t['tenant']}")
+        added.append(
+            f"workday/{t['tenant']}/{t.get('region') or 'wd1'}/{t.get('site') or 'External'}"
+        )
     return added
 
 

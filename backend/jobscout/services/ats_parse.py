@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlparse
+
+_LOCALE_RE = re.compile(r"^[a-z]{2}[-_][A-Za-z]{2}$")  # en-US / en_us — match workday.py
 
 # Supported JobScout slug ATS (excludes workday tuple keys for plain slug validation).
 SLUG_ATS_WITH_ADAPTER = frozenset({
@@ -78,18 +81,35 @@ _URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("polymer", re.compile(r"^https?://jobs\.polymer\.co/([A-Za-z0-9._-]+)(?:/|$)")),
 ]
 
-# Anchored Workday URL matcher (full URL strings).
-_WORKDAY_URL_RE = re.compile(
-    r"^https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/"
-    r"(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)"
-)
-
-# Unanchored Workday matcher for mid-document HTML (hrefs, plain text, JSON).
+# Unanchored Workday URLs in HTML — locale segment resolved via :func:`_workday_board_from_url`.
 _WORKDAY_HTML_RE = re.compile(
-    r"https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/"
-    r"(?:[a-z]{2}-[A-Z]{2}/)?([^/?#\"'\s>]+)",
+    r"https?://[A-Za-z0-9-]+\.wd\d+\.myworkdayjobs\.com/[^\s\"'<>#]+",
     re.IGNORECASE,
 )
+
+
+def _workday_board_from_url(url: str) -> dict[str, str] | None:
+    """Parse tenant/region/site from a Workday careers URL (locale-aware)."""
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:  # noqa: BLE001
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host.endswith("myworkdayjobs.com"):
+        return None
+    parts = host.split(".")
+    if len(parts) < 4:
+        return None
+    tenant, region = parts[0], parts[1]
+    segments = [s for s in parsed.path.split("/") if s]
+    if segments and _LOCALE_RE.match(segments[0]):
+        segments = segments[1:]
+    if not tenant or not region or not segments:
+        return None
+    site = segments[0].split("?")[0].split("#")[0]
+    if not site:
+        return None
+    return {"tenant": tenant, "region": region, "site": site}
 
 # Greenhouse embed: read for=/board= BEFORE any path-token capture.
 _GH_EMBED_FOR_RE = re.compile(
@@ -206,10 +226,14 @@ def parse_ats_url(url: str) -> dict[str, str] | None:
     url_n = normalize_url(raw)
     if not url_n.lower().startswith(("http://", "https://")):
         return None
-    workday_match = _WORKDAY_URL_RE.match(url_n)
-    if workday_match:
-        tenant, region, site = workday_match.groups()
-        return {"ats": "workday", "slug": tenant, "region": region, "site": site}
+    wd = _workday_board_from_url(url_n)
+    if wd:
+        return {
+            "ats": "workday",
+            "slug": wd["tenant"],
+            "region": wd["region"],
+            "site": wd["site"],
+        }
     for ats, pattern in _URL_PATTERNS:
         match = pattern.match(url_n)
         if match:
@@ -274,7 +298,10 @@ def detect_ats_embeds_in_html(html: str) -> list[dict[str, str]]:
     seen: set[tuple[str, ...]] = set()
 
     for m in _WORKDAY_HTML_RE.finditer(html):
-        tenant, region, site = m.group(1), m.group(2), m.group(3)
+        wd = _workday_board_from_url(m.group(0))
+        if not wd:
+            continue
+        tenant, region, site = wd["tenant"], wd["region"], wd["site"]
         key = source_identity_key("workday", tenant, region=region, site=site)
         if key in seen:
             continue

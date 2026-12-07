@@ -24,7 +24,7 @@ echo "== no session/home path markers in tracked files =="
 # Ban session-tag prefixes and absolute home paths from committed sources
 # (excl. reports/). Patterns are assembled at runtime so the banned literals
 # never appear contiguously in this file.
-_p1="G"; _p1="${_p1}B-"; _p2="G"; _p2="${_p2}B_"; _p3="g"; _p3="${_p3}b/"
+_p1="G"; _p1="${_p1}B-"; _p2="G"; _p2="${_p2}B_"; _p3_seg="(^|/)"; _p3="g"; _p3="${_p3}b/"
 _p4="G"; _p4="${_p4}B-jobsearch"; _p5="/"; _p5="${_p5}Users/"
 marker_hit=0
 while IFS= read -r -d '' f; do
@@ -33,9 +33,9 @@ while IFS= read -r -d '' f; do
     *.png|*.jpg|*.jpeg|*.gif|*.webp|*.ico|*.gz|*.woff|*.woff2) continue ;;
   esac
   [ -f "$f" ] || continue
-  if grep -E -q -e "$_p1" -e "$_p2" -e "$_p3" -e "$_p4" -e "$_p5" -- "$f"; then
+  if grep -E -q -e "$_p1" -e "$_p2" -e "${_p3_seg}${_p3}" -e "$_p4" -e "$_p5" -- "$f"; then
     echo "forbidden marker in tracked file: $f" >&2
-    grep -E -n -e "$_p1" -e "$_p2" -e "$_p3" -e "$_p4" -e "$_p5" -- "$f" >&2 || true
+    grep -E -n -e "$_p1" -e "$_p2" -e "${_p3_seg}${_p3}" -e "$_p4" -e "$_p5" -- "$f" >&2 || true
     marker_hit=1
   fi
 done < <(git ls-files -z)

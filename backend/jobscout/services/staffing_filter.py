@@ -18,6 +18,7 @@ _STAFFING_TITLE_RE = re.compile(
     r"employment agency|headhunter)\b",
     re.IGNORECASE,
 )
+_WEAK_LONE_TITLE_RE = re.compile(r"\bcontractor\b", re.IGNORECASE)
 
 _GENERIC_MARKERS = frozenset({
     "staffing", "recruiting", "recruitment", "agency",
@@ -151,7 +152,11 @@ def is_staffing_board(
         return True, "name_staffing_marker"
 
     if sample_titles:
-        hits = sum(1 for t in sample_titles[:8] if _STAFFING_TITLE_RE.search(t))
-        if hits >= 3:
+        subset = sample_titles[:8]
+        n = len(subset)
+        hits = sum(1 for t in subset if _STAFFING_TITLE_RE.search(t))
+        if n and hits * 2 > n:
+            if n == 1 and _WEAK_LONE_TITLE_RE.search(subset[0]):
+                return False, ""
             return True, "title_staffing_majority"
     return False, ""

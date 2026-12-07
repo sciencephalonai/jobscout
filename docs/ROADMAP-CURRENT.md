@@ -13,6 +13,14 @@
 
 Regression suite: `backend/tests/test_sources_phase5_crash_cache.py`.
 
+## Sources tooling council round-2 (phase 7) — 2026-12-06
+
+| ID | Finding | Status |
+|----|---------|--------|
+| P7-1..13 | Workday locale parse; careers-page URL parse/detect; `fetch_failed` + detect cache `outcome`; polite careers fetch; `--apply` live re-probe; Workday transient-only fail streak; merge/dedupe identity; wrong_slug variant policy; per-row CSV resilience; append lock re-read; staffing/title + blocklist; validate dry-run matcher + prescreen status; labels/check.sh path-segment marker anchor | ✅ done |
+
+Regression suite: `backend/tests/test_sources_council_phase7.py` (+ updates to probe/ats_parse tests).
+
 ## Sources tooling determinism + path hygiene (phase 4) — 2026-12-06
 
 | ID | Finding | Status |

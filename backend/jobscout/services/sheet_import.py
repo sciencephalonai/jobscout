@@ -168,6 +168,20 @@ def stage_parse_row(row: dict[str, str], counters: ImportCounters) -> list[Parse
     url_or_slug = row["board_slug_or_url"]
     name = row["source"] or url_or_slug
 
+    if url_or_slug.lower().startswith("http"):
+        parsed = parse_ats_url(url_or_slug)
+        if parsed and parsed["ats"] in _SUPPORTED:
+            counters.bump(parsed["ats"], "parsed_from_url")
+            return [ParsedCandidate(
+                ats=parsed["ats"],
+                slug=parsed["slug"],
+                company_name=name,
+                source_url=url_or_slug,
+                stage="parsed_from_url",
+                region=parsed.get("region", "wd1"),
+                site=parsed.get("site", "External"),
+            )]
+
     if not ats or ats == "careers_page":
         return []
 
@@ -179,35 +193,19 @@ def stage_parse_row(row: dict[str, str], counters: ImportCounters) -> list[Parse
         counters.bump(ats, "unsupported_ats_ignored")
         return []
 
-    out: list[ParsedCandidate] = []
-    if url_or_slug.lower().startswith("http"):
-        parsed = parse_ats_url(url_or_slug)
-        if parsed:
-            out.append(ParsedCandidate(
-                ats=parsed["ats"],
-                slug=parsed["slug"],
-                company_name=name,
-                source_url=url_or_slug,
-                stage="parsed_from_url",
-                region=parsed.get("region", "wd1"),
-                site=parsed.get("site", "External"),
-            ))
-            counters.bump(parsed["ats"], "parsed_from_url")
-        return out
-
     if is_malformed_slug(url_or_slug) or not is_valid_slug_chars(url_or_slug):
         counters.bump(ats, "malformed_skipped")
         return []
 
-    out.append(ParsedCandidate(
+    slug_candidate = ParsedCandidate(
         ats=ats,
         slug=url_or_slug.strip(),
         company_name=name,
         source_url="",
         stage="parsed_from_url",
-    ))
+    )
     counters.bump(ats, "parsed_from_url")
-    return out
+    return [slug_candidate]
 
 
 def stage_detect_row(
@@ -224,9 +222,12 @@ def stage_detect_row(
     url = row["board_slug_or_url"]
     name = row["source"] or ""
 
-    # M9: if URL already parsed to an ATS slug, do not also HTML-detect.
-    if url.lower().startswith("http") and parse_ats_url(url) is not None:
-        return [], None
+    # M9: URL already parses to a supported ATS. stage_parse_row emits it;
+    # do not re-emit or recount here, and do not fall back to seeds.
+    if url.lower().startswith("http"):
+        parsed = parse_ats_url(url)
+        if parsed and parsed["ats"] in _SUPPORTED:
+            return [], None
 
     needs_detect = ats == "careers_page" or (
         url.lower().startswith("http") and parse_ats_url(url) is None
@@ -251,8 +252,8 @@ def stage_detect_row(
     # still provides robots/rate-limit for sanctioned API probes elsewhere.
     result = fetch_careers_html(url)
     if not result.ok:
-        counters.bump("careers_page", "malformed_skipped")
-        return [], name or None
+        counters.bump("careers_page", "fetch_failed")
+        return [], None
 
     embeds = detect_ats_embeds_in_html(result.text)
     if not embeds:

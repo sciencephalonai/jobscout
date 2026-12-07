@@ -78,49 +78,88 @@ def append_discovered_entries(
     Returns ``{"count": N, "added": [ats/slug, ...]}``.
     """
     path = Path(discovered_path)
-    known: set[tuple[str, ...]] = set(dedupe_keys or set())
-    added: list[str] = []
-    to_write_slug: dict[str, list[dict]] = {}
-    to_write_wd: list[dict] = []
-
+    pending_slug: dict[str, list[dict]] = {}
+    pending_wd: list[dict] = []
     for ats, entries in slug_like.items():
         if ats not in _ALL_SLUG_ATS:
             continue
         for entry in entries:
             token = str(entry.get("token") or "")
-            if not token:
-                continue
-            key = source_identity_key(ats, token)
-            if key in known:
-                continue
-            known.add(key)
-            to_write_slug.setdefault(ats, []).append(entry)
-            added.append(f"{ats}/{token}")
-
+            if token:
+                pending_slug.setdefault(ats, []).append(entry)
     for tenant in workday_tenants:
-        t = str(tenant.get("tenant") or "")
-        if not t:
-            continue
-        region = str(tenant.get("region") or "wd1")
-        site = str(tenant.get("site") or "External")
-        key = source_identity_key("workday", t, region=region, site=site)
-        if key in known:
-            continue
-        known.add(key)
-        to_write_wd.append(tenant)
-        added.append(f"workday/{t}/{region}/{site}")
+        if str(tenant.get("tenant") or ""):
+            pending_wd.append(tenant)
 
-    total = sum(len(v) for v in to_write_slug.values()) + len(to_write_wd)
-    if total == 0:
+    if not pending_slug and not pending_wd:
         return {"count": 0, "added": []}
 
     lock = path.parent / _LOCKFILE_NAME
     with single_writer_lock(lock):
-        discovered: dict[str, Any] = {}
-        if path.exists():
-            discovered = yaml.safe_load(path.read_text()) or {}
-        sources = discovered.setdefault("sources", {})
+        known: set[tuple[str, ...]] = set(dedupe_keys or set())
+        added: list[str] = []
+        to_write_slug: dict[str, list[dict]] = {}
+        to_write_wd: list[dict] = []
 
+        discovered: dict[str, Any] = {}
+        hdr = header if header is not None else DEFAULT_HEADER
+        if path.exists():
+            raw = path.read_text()
+            first = raw.split("sources:", 1)[0]
+            if first.strip().startswith("#"):
+                hdr = first if first.endswith("\n") else first + "\n"
+            discovered = yaml.safe_load(raw) or {}
+            sources_existing = discovered.get("sources") or {}
+            for ats_name, block in sources_existing.items():
+                if not isinstance(block, dict):
+                    continue
+                if ats_name == "workday":
+                    for t in block.get("tenants") or []:
+                        if isinstance(t, dict) and t.get("tenant"):
+                            known.add(source_identity_key(
+                                "workday",
+                                str(t.get("tenant") or ""),
+                                region=str(t.get("region") or "wd1"),
+                                site=str(t.get("site") or "External"),
+                            ))
+                    continue
+                field = _FIELD_BY_ATS.get(ats_name, "companies")
+                for entry in block.get(field) or []:
+                    if isinstance(entry, dict):
+                        tok = entry.get("token")
+                        if tok:
+                            known.add(source_identity_key(ats_name, str(tok)))
+                    elif entry:
+                        known.add(source_identity_key(ats_name, str(entry)))
+
+        for ats, entries in pending_slug.items():
+            for entry in entries:
+                token = str(entry.get("token") or "")
+                if not token:
+                    continue
+                key = source_identity_key(ats, token)
+                if key in known:
+                    continue
+                known.add(key)
+                to_write_slug.setdefault(ats, []).append(entry)
+                added.append(f"{ats}/{token}")
+
+        for tenant in pending_wd:
+            t = str(tenant.get("tenant") or "")
+            region = str(tenant.get("region") or "wd1")
+            site = str(tenant.get("site") or "External")
+            key = source_identity_key("workday", t, region=region, site=site)
+            if key in known:
+                continue
+            known.add(key)
+            to_write_wd.append(tenant)
+            added.append(f"workday/{t}/{region}/{site}")
+
+        total = sum(len(v) for v in to_write_slug.values()) + len(to_write_wd)
+        if total == 0:
+            return {"count": 0, "added": []}
+
+        sources = discovered.setdefault("sources", {})
         for ats, entries in to_write_slug.items():
             field = _FIELD_BY_ATS.get(ats, "companies")
             block = sources.setdefault(ats, {})
@@ -129,6 +168,5 @@ def append_discovered_entries(
         if to_write_wd:
             sources.setdefault("workday", {}).setdefault("tenants", []).extend(to_write_wd)
 
-        hdr = header if header is not None else DEFAULT_HEADER
         atomic_write_text(path, hdr + safe_yaml_dump(discovered))
     return {"count": total, "added": added}

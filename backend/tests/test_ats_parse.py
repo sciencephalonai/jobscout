@@ -38,6 +38,11 @@ class TestParseAtsUrl:
             "ats": "workday", "slug": "cornell", "region": "wd1", "site": "cornellCareerPage",
         }
 
+    def test_workday_en_us_case_insensitive_locale(self):
+        parsed = parse_ats_url("https://acme.wd5.myworkdayjobs.com/en-us/ACME_Careers")
+        assert parsed["site"] == "ACME_Careers"
+        assert parsed["region"] == "wd5"
+
     def test_junk_slug_rejection(self):
         assert is_malformed_slug("..")
         assert is_malformed_slug("...")

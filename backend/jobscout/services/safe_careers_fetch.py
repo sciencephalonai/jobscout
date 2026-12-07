@@ -1,25 +1,38 @@
 """SSRF-safe careers-page fetch used by sheet import HTML detection.
 
 Validates scheme/host/IP on every redirect hop, caps response bytes by streaming,
-and never follows redirects blindly. Robots.txt fetches for the same host reuse
-these checks.
+honors robots.txt for the careers fetch user-agent, and enforces a per-host
+minimum delay between requests (thread-safe).
 """
 
 from __future__ import annotations
 
 import ipaddress
 import socket
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
 import httpx
+import protego
+
+from jobscout.adapters.base import USER_AGENT
 
 _MAX_HOPS = 5
 _MAX_BYTES = 1_500_000
+_DEFAULT_HOST_DELAY_S = 2.0
 _LOCALHOST_NAMES = frozenset({
     "localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback",
 })
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+
+_host_delay_lock = threading.Lock()
+_host_last_fetch: dict[str, float] = {}
+_robots_cache_lock = threading.Lock()
+_robots_cache: dict[str, tuple[protego.Protego | None, float]] = {}
+_ROBOTS_TTL_S = 86_400.0
 
 
 @dataclass
@@ -33,6 +46,13 @@ class SafeFetchResult:
     error: str | None = None
 
 
+def _unwrap_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Map IPv4-mapped IPv6 (``::ffff:x.x.x.x``) to IPv4 before SSRF checks."""
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
 def _host_is_blocked_name(host: str) -> bool:
     h = (host or "").strip().lower().rstrip(".")
     if not h:
@@ -41,6 +61,9 @@ def _host_is_blocked_name(host: str) -> bool:
 
 
 def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    ip = _unwrap_ip(ip)
+    if ip.version == 4 and ip in _CGNAT_NET:
+        return True
     return bool(
         ip.is_private
         or ip.is_loopback
@@ -109,6 +132,72 @@ def _default_resolve(host: str) -> list[str]:
     return out
 
 
+def _wait_host_delay(host: str, min_delay_s: float) -> None:
+    """Sleep until at least *min_delay_s* since the last GET to *host*.
+
+    The slot is reserved under the lock; the sleep happens outside it so
+    other hosts are not blocked.
+    """
+    if min_delay_s <= 0:
+        return
+    h = (host or "").lower()
+    with _host_delay_lock:
+        now = time.monotonic()
+        last = _host_last_fetch.get(h, 0.0)
+        wait = min_delay_s - (now - last)
+        # Reserve the next allowed start so concurrent callers for this host wait.
+        _host_last_fetch[h] = now + wait if wait > 0 else now
+    if wait > 0:
+        time.sleep(wait)
+
+
+def reset_careers_fetch_state() -> None:
+    """Test helper — clear per-host delay and robots caches."""
+    with _host_delay_lock, _robots_cache_lock:
+        _host_last_fetch.clear()
+        _robots_cache.clear()
+
+
+def _robots_for_host(
+    host: str,
+    *,
+    client: httpx.Client | None,
+    resolver: Callable[[str], list[str]] | None,
+) -> protego.Protego | None:
+    """Return parsed robots for *host* (``None`` = permissive when unavailable)."""
+    h = (host or "").lower()
+    now = time.monotonic()
+    with _robots_cache_lock:
+        cached = _robots_cache.get(h)
+        if cached and now - cached[1] < _ROBOTS_TTL_S:
+            return cached[0]
+    text = fetch_robots_txt_safe(h, client=client, resolver=resolver)
+    robot = protego.Protego.parse(text) if text else None
+    with _robots_cache_lock:
+        _robots_cache[h] = (robot, now)
+    return robot
+
+
+def _path_disallowed_by_robots(
+    url: str,
+    *,
+    client: httpx.Client | None,
+    resolver: Callable[[str], list[str]] | None,
+) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return True
+    robot = _robots_for_host(host, client=client, resolver=resolver)
+    if robot is None:
+        return False
+    # Protego signature is can_fetch(url, user_agent) — not (user_agent, path).
+    fetch_url = url if url.startswith(("http://", "https://")) else f"https://{host}{parsed.path or '/'}"
+    if parsed.query and "?" not in fetch_url:
+        fetch_url = f"{fetch_url}?{parsed.query}"
+    return not robot.can_fetch(fetch_url, USER_AGENT)
+
+
 def fetch_careers_html(
     url: str,
     *,
@@ -118,13 +207,16 @@ def fetch_careers_html(
     max_hops: int = _MAX_HOPS,
     timeout: float = 15.0,
     headers: dict[str, str] | None = None,
+    min_host_delay_s: float = _DEFAULT_HOST_DELAY_S,
+    honor_robots: bool = True,
 ) -> SafeFetchResult:
     """GET a careers page with per-hop SSRF checks and a streamed byte cap."""
     owns_client = client is None
+    req_headers = headers or {"User-Agent": USER_AGENT}
     http = client or httpx.Client(
         follow_redirects=False,
         timeout=timeout,
-        headers=headers or {"User-Agent": "JobScout/1.0"},
+        headers=req_headers,
     )
     try:
         current = url
@@ -133,6 +225,18 @@ def fetch_careers_html(
                 current = assert_public_http_url(current, resolver=resolver)
             except ValueError as exc:
                 return SafeFetchResult(ok=False, error=str(exc))
+            parsed = urlparse(current)
+            host = (parsed.hostname or "").lower()
+            is_robots = (parsed.path or "").rstrip("/") == "/robots.txt"
+            if honor_robots and not is_robots and _path_disallowed_by_robots(
+                current, client=http, resolver=resolver,
+            ):
+                return SafeFetchResult(
+                    ok=False,
+                    error=f"robots.txt disallows {USER_AGENT} for {parsed.path or '/'}",
+                    final_url=current,
+                )
+            _wait_host_delay(host, min_host_delay_s)
             try:
                 with http.stream("GET", current) as resp:
                     if resp.status_code in (301, 302, 303, 307, 308):
@@ -191,7 +295,13 @@ def fetch_robots_txt_safe(
     """Fetch ``https://{domain}/robots.txt`` under the same SSRF rules."""
     url = f"https://{domain}/robots.txt"
     result = fetch_careers_html(
-        url, client=client, resolver=resolver, max_bytes=100_000, max_hops=2,
+        url,
+        client=client,
+        resolver=resolver,
+        max_bytes=100_000,
+        max_hops=2,
+        min_host_delay_s=0.0,
+        honor_robots=False,
     )
     return result.text if result.ok else None
 
@@ -202,4 +312,5 @@ __all__ = [
     "assert_public_http_url",
     "fetch_careers_html",
     "fetch_robots_txt_safe",
+    "reset_careers_fetch_state",
 ]

@@ -4,8 +4,8 @@ wrong_slug recovery policy
 --------------------------
 Variants run ONLY after a confirmed HTTP 404/410 on the configured token.
 A suggested variant must itself probe live with ``job_count >= 1``.
-Variants are mechanical transforms of the same token (case / hyphen /
-underscore) — never a different company name without that live evidence.
+Variants are mechanical transforms of the same token (case / underscore
+↔ hyphen) — never hyphen-stripping to a different slug.
 SmartRecruiters tokens are case-sensitive: case is never altered.
 """
 
@@ -281,6 +281,28 @@ def apply_discovered_repairs(
 
     cfg = yaml.safe_load(discovered_path.read_text()) or {}
     sources = cfg.get("sources") or {}
+    existing_identity: set[tuple[str, ...]] = set()
+    for ats_name, block in sources.items():
+        if not isinstance(block, dict):
+            continue
+        if ats_name == "workday":
+            for t in block.get("tenants") or []:
+                if isinstance(t, dict) and t.get("tenant"):
+                    existing_identity.add(source_identity_key(
+                        "workday",
+                        str(t.get("tenant") or ""),
+                        region=str(t.get("region") or "wd1"),
+                        site=str(t.get("site") or "External"),
+                    ))
+            continue
+        field = "accounts" if ats_name == "workable" else "companies"
+        for entry in block.get(field) or []:
+            if isinstance(entry, dict):
+                tok = entry.get("token")
+                if tok:
+                    existing_identity.add(source_identity_key(ats_name, str(tok)))
+            elif entry:
+                existing_identity.add(source_identity_key(ats_name, str(entry)))
 
     for ats, block in list(sources.items()):
         if not isinstance(block, dict):
@@ -290,6 +312,7 @@ def apply_discovered_repairs(
             kept = []
             for t in tenants:
                 if not isinstance(t, dict):
+                    kept.append(t)
                     continue
                 key = source_identity_key(
                     "workday",
@@ -307,23 +330,33 @@ def apply_discovered_repairs(
         entries = block.get(field) or []
         new_entries = []
         for entry in entries:
-            token = (
-                str(entry.get("token") or "")
-                if isinstance(entry, dict)
-                else str(entry or "")
-            )
-            if not token:
-                continue
+            if not isinstance(entry, dict):
+                token = str(entry or "")
+                if not token:
+                    new_entries.append(entry)
+                    continue
+            else:
+                token = str(entry.get("token") or "")
+                if not token:
+                    new_entries.append(entry)
+                    continue
             key = source_identity_key(ats, token)
             if key in dead_keys:
                 counts["removed_dead"] += 1
                 continue
             if key in wrong:
+                suggested = wrong[key]
+                sugg_key = source_identity_key(ats, suggested)
+                if sugg_key in existing_identity and sugg_key != key:
+                    counts["fixed_wrong_slug"] += 1
+                    continue
                 if isinstance(entry, dict):
                     entry = dict(entry)
-                    entry["token"] = wrong[key]
+                    entry["token"] = suggested
                 else:
-                    entry = wrong[key]
+                    entry = suggested
+                existing_identity.discard(key)
+                existing_identity.add(sugg_key)
                 counts["fixed_wrong_slug"] += 1
             new_entries.append(entry)
         block[field] = new_entries
@@ -351,6 +384,49 @@ _PLAIN_SCALAR_RE = re.compile(r"^-\s+['\"]?([A-Za-z0-9._-]+)['\"]?\s*(?:#.*)?$")
 _BLOCK_TOKEN_RE = re.compile(
     r"""^-\s+token:\s*['\"]?([A-Za-z0-9._-]+)['\"]?\s*(?:#.*)?$"""
 )
+_YAML_RESERVED_SCALAR = frozenset({
+    "no", "yes", "on", "off", "n", "null", "true", "false",
+})
+
+
+def _quote_yaml_token(tok: str) -> str:
+    """Quote tokens YAML 1.1 would coerce to bool/null."""
+    return f'"{tok}"' if tok.lower() in _YAML_RESERVED_SCALAR else tok
+
+
+def _identity_keys_in_sources_text(
+    lines: list[str],
+) -> set[tuple[str, ...]]:
+    """Collect ATS identity keys using the same matchers as line edits."""
+    keys: set[tuple[str, ...]] = set()
+    current_ats: str | None = None
+    in_sources = False
+    for line in lines:
+        content = line.rstrip("\n\r")
+        stripped = content.lstrip()
+        indent = len(content) - len(stripped)
+        if stripped.startswith("sources:") and indent == 0:
+            in_sources = True
+            current_ats = None
+            continue
+        if in_sources and indent == 2 and not stripped.startswith("-"):
+            m = _ATS_HEADER_RE.match(stripped)
+            if m:
+                current_ats = m.group(1)
+                continue
+        if not (in_sources and current_ats and indent >= 4):
+            continue
+        if "- {" in line and "token:" in line:
+            m = _TOKEN_INLINE_RE.search(line)
+            if m:
+                keys.add(source_identity_key(current_ats, m.group(1)))
+        elif bm := _BLOCK_TOKEN_RE.match(stripped):
+            if current_ats != "workday":
+                keys.add(source_identity_key(current_ats, bm.group(1)))
+        elif pm := _PLAIN_SCALAR_RE.match(stripped):
+            if current_ats != "workday":
+                keys.add(source_identity_key(current_ats, pm.group(1)))
+    return keys
 
 
 def apply_sources_yaml_text_edits(
@@ -379,15 +455,8 @@ def apply_sources_yaml_text_edits(
         for r in targets if r.class_ == "wrong_slug" and r.suggested_slug
     }
 
-    # Pre-count for dry-run.
-    planned_dead = len(dead)
-    planned_wrong = len(wrong)
-    if dry_run:
-        counts["removed_dead"] = planned_dead
-        counts["fixed_wrong_slug"] = planned_wrong
-        return counts
-
     lines = sources_path.read_text().splitlines(keepends=True)
+    existing_keys = _identity_keys_in_sources_text(lines)
     out_lines: list[str] = []
     current_ats: str | None = None
     in_sources = False
@@ -433,13 +502,21 @@ def apply_sources_yaml_text_edits(
                         counts["removed_dead"] += 1
                     elif key in wrong:
                         fixed = wrong[key]
-                        line = re.sub(
-                            rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
-                            rf"\g<1>{fixed}",
-                            line,
-                            count=1,
-                        )
-                        counts["fixed_wrong_slug"] += 1
+                        sugg_key = source_identity_key(current_ats, fixed)
+                        if sugg_key in existing_keys and sugg_key != key:
+                            drop = True
+                            counts["fixed_wrong_slug"] += 1
+                        else:
+                            disp = _quote_yaml_token(fixed)
+                            line = re.sub(
+                                rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
+                                rf"\g<1>{disp}",
+                                line,
+                                count=1,
+                            )
+                            existing_keys.discard(key)
+                            existing_keys.add(sugg_key)
+                            counts["fixed_wrong_slug"] += 1
             elif "- {" in line and "tenant:" in line and current_ats == "workday":
                 tm = re.search(r"\btenant:\s*['\"]?([A-Za-z0-9._-]+)['\"]?", line)
                 rm = re.search(r"\bregion:\s*['\"]?([A-Za-z0-9._-]+)['\"]?", line)
@@ -465,13 +542,21 @@ def apply_sources_yaml_text_edits(
                         counts["removed_dead"] += 1
                     elif key in wrong:
                         fixed = wrong[key]
-                        line = re.sub(
-                            rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
-                            rf"\g<1>{fixed}",
-                            line,
-                            count=1,
-                        )
-                        counts["fixed_wrong_slug"] += 1
+                        sugg_key = source_identity_key(current_ats, fixed)
+                        if sugg_key in existing_keys and sugg_key != key:
+                            drop = True
+                            counts["fixed_wrong_slug"] += 1
+                        else:
+                            disp = _quote_yaml_token(fixed)
+                            line = re.sub(
+                                rf"(token:\s*)['\"]?{re.escape(tok)}['\"]?",
+                                rf"\g<1>{disp}",
+                                line,
+                                count=1,
+                            )
+                            existing_keys.discard(key)
+                            existing_keys.add(sugg_key)
+                            counts["fixed_wrong_slug"] += 1
                 else:
                     pm = _PLAIN_SCALAR_RE.match(stripped)
                     if pm and current_ats and current_ats != "workday":
@@ -482,15 +567,25 @@ def apply_sources_yaml_text_edits(
                             counts["removed_dead"] += 1
                         elif key in wrong:
                             fixed = wrong[key]
-                            # Preserve list marker / quoting style lightly.
-                            line = content[: indent] + f"- {fixed}\n"
-                            if content.endswith("\r"):
-                                line = line.rstrip("\n") + "\r\n"
-                            counts["fixed_wrong_slug"] += 1
+                            sugg_key = source_identity_key(current_ats, fixed)
+                            if sugg_key in existing_keys and sugg_key != key:
+                                drop = True
+                                counts["fixed_wrong_slug"] += 1
+                            else:
+                                disp = _quote_yaml_token(fixed)
+                                line = content[: indent] + f"- {disp}\n"
+                                if content.endswith("\r"):
+                                    line = line.rstrip("\n") + "\r\n"
+                                existing_keys.discard(key)
+                                existing_keys.add(sugg_key)
+                                counts["fixed_wrong_slug"] += 1
 
         if not drop:
             out_lines.append(line)
         i += 1
+
+    if dry_run:
+        return counts
 
     lock = sources_path.parent / _LOCKFILE_NAME
     with single_writer_lock(lock):
