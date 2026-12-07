@@ -449,6 +449,18 @@ class PrescreenRow:
         return err_l in ("404", "410", "http 404", "http 410")
 
 
+def classify_prescreen(ps: PrescreenRow) -> str:
+    """Map prescreen cache row to the same buckets as :func:`classify_probe`."""
+    if ps.is_known_dead:
+        return "dead"
+    st = str(ps.status).strip()
+    if st.isdigit():
+        code = int(st)
+        if 200 <= code < 300:
+            return "live_jobs" if ps.jobs >= 1 else "live_zero"
+    return "unknown"
+
+
 def prescreen_lookup_key(ats: str, slug: str) -> tuple[str, str]:
     """Key for prescreen maps (SmartRecruiters preserves case)."""
     ats_l = ats.lower()

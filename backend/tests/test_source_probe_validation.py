@@ -13,7 +13,13 @@ from jobscout.services.sheet_import import (
     dedupe_candidates,
     stage_parse_row,
 )
-from jobscout.services.source_probe import ProbeResult, classify_probe, slug_probe_variants
+from jobscout.services.source_probe import (
+    PrescreenRow,
+    ProbeResult,
+    classify_prescreen,
+    classify_probe,
+    slug_probe_variants,
+)
 from jobscout.services.source_validation import (
     ValidationRow,
     apply_discovered_repairs,
@@ -31,6 +37,14 @@ class TestClassifyProbe:
         assert classify_probe(False, 0, http_status=404) == "dead"
         assert classify_probe(False, 0, http_status=500) == "unknown"
         assert classify_probe(False, 0) == "unknown"
+
+
+class TestClassifyPrescreen:
+    def test_buckets(self):
+        assert classify_prescreen(PrescreenRow("lever", "x", "200", jobs=2)) == "live_jobs"
+        assert classify_prescreen(PrescreenRow("lever", "x", "200", jobs=0)) == "live_zero"
+        assert classify_prescreen(PrescreenRow("lever", "x", "404", jobs=0)) == "dead"
+        assert classify_prescreen(PrescreenRow("lever", "x", "429", jobs=0)) == "unknown"
 
 
 class TestValidateOneSlug:

@@ -90,11 +90,57 @@ class TestReverifySampleSeeded:
         assert a["checked"] == b["checked"] == c["checked"]
         assert a["agree"] == b["agree"] == c["agree"]
         assert a["mismatch"] == b["mismatch"] == c["mismatch"]
+        assert a["skipped_unknown"] == b["skipped_unknown"] == c["skipped_unknown"]
         assert a["sampled"] != d["sampled"]
         assert a["reverify_skipped_unsupported"] >= 1
         assert all(
             not s["slug"].startswith("http") for s in a["sampled"]
         ), "URL slugs must be skipped"
+
+
+class TestReverifyClassification:
+    def test_zero_job_board_agrees_live_zero(self, monkeypatch):
+        def fake_probe(ats, slug, http, **kw):
+            return ProbeResult(valid=True, job_count=0, http_status=200)
+
+        monkeypatch.setattr("jobscout.services.sheet_import.probe_ats_board", fake_probe)
+        ps = {
+            ("greenhouse", "empty"): PrescreenRow("greenhouse", "empty", "200", jobs=0),
+        }
+        out = reverify_prescreen_sample(ps, MagicMock(), per_ats=1, seed=1)
+        assert out["checked"] == 1
+        assert out["agree"] == 1
+        assert out["mismatch"] == []
+        assert out["skipped_unknown"] == 0
+
+    def test_live_vs_dead_is_mismatch(self, monkeypatch):
+        def fake_probe(ats, slug, http, **kw):
+            return ProbeResult(valid=False, job_count=0, http_status=404, error="HTTP 404")
+
+        monkeypatch.setattr("jobscout.services.sheet_import.probe_ats_board", fake_probe)
+        ps = {
+            ("lever", "waslive"): PrescreenRow("lever", "waslive", "200", jobs=3),
+        }
+        out = reverify_prescreen_sample(ps, MagicMock(), per_ats=1, seed=1)
+        assert out["checked"] == 1
+        assert out["agree"] == 0
+        assert len(out["mismatch"]) == 1
+        assert out["mismatch"][0]["prescreen_class"] == "live_jobs"
+        assert out["mismatch"][0]["probe_class"] == "dead"
+
+    def test_unknown_probe_skipped_not_mismatch(self, monkeypatch):
+        def fake_probe(ats, slug, http, **kw):
+            return ProbeResult(valid=False, job_count=0, http_status=429, error="HTTP 429")
+
+        monkeypatch.setattr("jobscout.services.sheet_import.probe_ats_board", fake_probe)
+        ps = {
+            ("greenhouse", "co"): PrescreenRow("greenhouse", "co", "200", jobs=2),
+        }
+        out = reverify_prescreen_sample(ps, MagicMock(), per_ats=1, seed=1)
+        assert out["checked"] == 0
+        assert out["agree"] == 0
+        assert out["mismatch"] == []
+        assert out["skipped_unknown"] == 1
 
 
 class TestWorkerDeterminism:

@@ -34,6 +34,7 @@ from jobscout.services.safe_careers_fetch import fetch_careers_html
 from jobscout.services.source_probe import (
     PrescreenRow,
     _jsonl_append_lock,
+    classify_prescreen,
     classify_probe,
     prescreen_lookup_key,
     probe_ats_board,
@@ -539,6 +540,10 @@ def reverify_prescreen_sample(
     is identical across runs and independent of dict/file insertion order.
     Prescreen rows whose slug is not a bare ATS token (e.g. a full Workday URL)
     are skipped and counted as ``reverify_skipped_unsupported``.
+
+    Agreement compares :func:`classify_prescreen` vs :func:`classify_probe` on
+    the same ``live_jobs`` / ``live_zero`` / ``dead`` buckets; probe
+    ``unknown`` outcomes are counted in ``skipped_unknown``, not agree/mismatch.
     """
     if per_ats <= 0 or not prescreen:
         return {
@@ -548,6 +553,7 @@ def reverify_prescreen_sample(
             "checked": 0,
             "agree": 0,
             "mismatch": [],
+            "skipped_unknown": 0,
             "reverify_skipped_unsupported": 0,
         }
 
@@ -568,6 +574,7 @@ def reverify_prescreen_sample(
     rng = random.Random(seed)
     checked = 0
     agree = 0
+    skipped_unknown = 0
     mismatch: list[dict[str, str]] = []
     sampled: list[dict[str, str]] = []
 
@@ -587,18 +594,20 @@ def reverify_prescreen_sample(
                 region=ps.region or "wd1",
                 site=ps.site or "External",
             )
-            live = probe.valid and probe.job_count >= 1
-            ps_live = ps.jobs >= 1 or str(ps.status).startswith("2")
+            probe_class = classify_probe(probe)
+            if probe_class == "unknown":
+                skipped_unknown += 1
+                continue
+            ps_class = classify_prescreen(ps)
             checked += 1
-            if live == ps_live:
+            if ps_class == probe_class:
                 agree += 1
             else:
                 mismatch.append({
                     "ats": ats,
                     "slug": ps.slug,
-                    "prescreen_jobs": str(ps.jobs),
-                    "probe_jobs": str(probe.job_count),
-                    "probe_valid": str(probe.valid),
+                    "prescreen_class": ps_class,
+                    "probe_class": probe_class,
                 })
 
     mismatch.sort(key=lambda m: (m["ats"], m["slug"].lower()))
@@ -609,6 +618,7 @@ def reverify_prescreen_sample(
         "checked": checked,
         "agree": agree,
         "mismatch": mismatch,
+        "skipped_unknown": skipped_unknown,
         "reverify_skipped_unsupported": skipped_unsupported,
     }
 
