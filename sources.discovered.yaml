@@ -17810,6 +17810,8 @@ sources:
       type: for_profit
     - token: zyphra
       type: for_profit
+    - token: httpie
+      type: for_profit
   rippling:
     companies:
     - token: walden-robotics
@@ -18306,6 +18308,1576 @@ sources:
       site: UserTesting
       type: for_profit
       name: UserTesting
+    - tenant: 2020companies
+      region: wd1
+      site: external_careers
+      type: for_profit
+      name: 2020companies
+    - tenant: 3m
+      region: wd1
+      site: Search
+      type: for_profit
+      name: 3m
+    - tenant: aaaie
+      region: wd1
+      site: CSAACareers2
+      type: for_profit
+      name: aaaie
+    - tenant: aaamidatlantic
+      region: wd5
+      site: aaamidatlantic
+      type: for_profit
+      name: aaamidatlantic
+    - tenant: aamc
+      region: wd5
+      site: AAMC
+      type: for_profit
+      name: aamc
+    - tenant: aba
+      region: wd1
+      site: aba
+      type: for_profit
+      name: aba
+    - tenant: abbluecross
+      region: wd3
+      site: careers
+      type: for_profit
+      name: abbluecross
+    - tenant: abbott
+      region: wd5
+      site: abbottcareers2
+      type: for_profit
+      name: abbott
+    - tenant: abcfinancial
+      region: wd5
+      site: abcfinancialservices
+      type: for_profit
+      name: abcfinancial
+    - tenant: abcsupply
+      region: wd1
+      site: abcsupplycareers
+      type: for_profit
+      name: abcsupply
+    - tenant: abglobal
+      region: wd1
+      site: alliancebernsteincareers
+      type: for_profit
+      name: abglobal
+    - tenant: abinbev
+      region: wd1
+      site: USA
+      type: for_profit
+      name: abinbev
+    - tenant: academy
+      region: wd1
+      site: careers
+      type: for_profit
+      name: academy
+    - tenant: accenture
+      region: wd103
+      site: avanadecareers
+      type: for_profit
+      name: accenture
+    - tenant: accuray
+      region: wd5
+      site: External
+      type: for_profit
+      name: accuray
+    - tenant: ace
+      region: wd5
+      site: careers
+      type: for_profit
+      name: ace
+    - tenant: acehardware
+      region: wd1
+      site: External
+      type: for_profit
+      name: acehardware
+    - tenant: acg
+      region: wd1
+      site: Careers
+      type: for_profit
+      name: acg
+    - tenant: acrisure
+      region: wd1
+      site: Acrisure
+      type: for_profit
+      name: acrisure
+    - tenant: acs
+      region: wd5
+      site: acscan
+      type: for_profit
+      name: acs
+    - tenant: acuityinternational
+      region: wd5
+      site: external
+      type: for_profit
+      name: acuityinternational
+    - tenant: acushnetgolf
+      region: wd12
+      site: ACU
+      type: for_profit
+      name: acushnetgolf
+    - tenant: acxiomllc
+      region: wd5
+      site: AcxiomUSA
+      type: for_profit
+      name: acxiomllc
+    - tenant: aderant
+      region: wd5
+      site: Aderant_External_Careers
+      type: for_profit
+      name: aderant
+    - tenant: adobe
+      region: wd5
+      site: external_experienced
+      type: for_profit
+      name: adobe
+    - tenant: adtran
+      region: wd3
+      site: adtran
+      type: for_profit
+      name: adtran
+    - tenant: advanceauto
+      region: wd5
+      site: advanceexternalcareers
+      type: for_profit
+      name: advanceauto
+    - tenant: adventhealth
+      region: wd12
+      site: AH_External_Career_Site
+      type: for_profit
+      name: adventhealth
+    - tenant: advisorgroup
+      region: wd1
+      site: advisor_career_site
+      type: for_profit
+      name: advisorgroup
+    - tenant: aep
+      region: wd1
+      site: AEPCareerSite
+      type: for_profit
+      name: aep
+    - tenant: aero
+      region: wd5
+      site: external
+      type: for_profit
+      name: aero
+    - tenant: aes
+      region: wd1
+      site: AES_US
+      type: for_profit
+      name: aes
+    - tenant: aggreko
+      region: wd3
+      site: aggreko_careers_1
+      type: for_profit
+      name: aggreko
+    - tenant: agilent
+      region: wd5
+      site: Agilent_Careers
+      type: for_profit
+      name: agilent
+    - tenant: agilent
+      region: wd5
+      site: Agilent_Student_Careers
+      type: for_profit
+      name: agilent
+    - tenant: agilitas
+      region: wd503
+      site: LMC
+      type: for_profit
+      name: agilitas
+    - tenant: agiliti
+      region: wd5
+      site: careers
+      type: for_profit
+      name: agiliti
+    - tenant: agilonhealth
+      region: wd1
+      site: External
+      type: for_profit
+      name: agilonhealth
+    - tenant: aig
+      region: wd1
+      site: aig
+      type: for_profit
+      name: aig
+    - tenant: aimco
+      region: wd10
+      site: AIMCoCareers
+      type: for_profit
+      name: aimco
+    - tenant: aims
+      region: wd1
+      site: jobs
+      type: for_profit
+      name: aims
+    - tenant: airliquidehr
+      region: wd3
+      site: AirLiquideExternalCareer
+      type: for_profit
+      name: airliquidehr
+    - tenant: airliquidehr
+      region: wd3
+      site: airgasexternalcareer
+      type: for_profit
+      name: airliquidehr
+    - tenant: airproducts
+      region: wd5
+      site: AP0001
+      type: for_profit
+      name: airproducts
+    - tenant: aksteel
+      region: wd1
+      site: careers
+      type: for_profit
+      name: aksteel
+    - tenant: alation
+      region: wd503
+      site: externalsite
+      type: for_profit
+      name: alation
+    - tenant: albanymed
+      region: wd5
+      site: albany_med
+      type: for_profit
+      name: albanymed
+    - tenant: albemarle
+      region: wd5
+      site: External
+      type: for_profit
+      name: albemarle
+    - tenant: alcoa
+      region: wd5
+      site: Careers
+      type: for_profit
+      name: alcoa
+    - tenant: alcon
+      region: wd5
+      site: careers_alcon
+      type: for_profit
+      name: alcon
+    - tenant: alegeus
+      region: wd1
+      site: Alegeus_External_Careers
+      type: for_profit
+      name: alegeus
+    - tenant: alfa
+      region: wd3
+      site: alfa
+      type: for_profit
+      name: alfa
+    - tenant: alfalaval
+      region: wd3
+      site: Alfa_Laval_jobs
+      type: for_profit
+      name: alfalaval
+    - tenant: aliaxis
+      region: wd3
+      site: aliaxis
+      type: for_profit
+      name: aliaxis
+    - tenant: alkami
+      region: wd12
+      site: alkami
+      type: for_profit
+      name: alkami
+    - tenant: alkegen
+      region: wd5
+      site: alkegen
+      type: for_profit
+      name: alkegen
+    - tenant: allegion
+      region: wd5
+      site: earlytalent_careers
+      type: for_profit
+      name: allegion
+    - tenant: allegromicro
+      region: wd5
+      site: allegrocareers
+      type: for_profit
+      name: allegromicro
+    - tenant: alliancedata
+      region: wd5
+      site: breadfinancial_us
+      type: for_profit
+      name: alliancedata
+    - tenant: alliantenergy
+      region: wd1
+      site: alliant
+      type: for_profit
+      name: alliantenergy
+    - tenant: alliedsolutions
+      region: wd501
+      site: Allied_External
+      type: for_profit
+      name: alliedsolutions
+    - tenant: allina
+      region: wd5
+      site: external
+      type: for_profit
+      name: allina
+    - tenant: allisontransmission
+      region: wd1
+      site: ATI-External
+      type: for_profit
+      name: allisontransmission
+    - tenant: allstate
+      region: wd5
+      site: allstate_careers
+      type: for_profit
+      name: allstate
+    - tenant: allstate
+      region: wd5
+      site: sourcing_event
+      type: for_profit
+      name: allstate
+    - tenant: ally
+      region: wd1
+      site: Ally
+      type: for_profit
+      name: ally
+    - tenant: alsacstjude
+      region: wd1
+      site: careersalsacstjude
+      type: for_profit
+      name: alsacstjude
+    - tenant: alston
+      region: wd1
+      site: ExternalCareer
+      type: for_profit
+      name: alston
+    - tenant: altasciences
+      region: wd1
+      site: Careers
+      type: for_profit
+      name: altasciences
+    - tenant: altera
+      region: wd1
+      site: altera
+      type: for_profit
+      name: altera
+    - tenant: alteryx
+      region: wd108
+      site: AlteryxCareers
+      type: for_profit
+      name: alteryx
+    - tenant: alwayscompassionate
+      region: wd1
+      site: achomecare
+      type: for_profit
+      name: alwayscompassionate
+    - tenant: amainc
+      region: wd12
+      site: AMA_Careers
+      type: for_profit
+      name: amainc
+    - tenant: ambarella
+      region: wd108
+      site: ambarella
+      type: for_profit
+      name: ambarella
+    - tenant: amcor
+      region: wd5
+      site: amcor_external_career_site
+      type: for_profit
+      name: amcor
+    - tenant: ameren
+      region: wd1
+      site: External
+      type: for_profit
+      name: ameren
+    - tenant: ameresco
+      region: wd5
+      site: Ameresco
+      type: for_profit
+      name: ameresco
+    - tenant: americancentury
+      region: wd5
+      site: AmericanCenturyInvestments
+      type: for_profit
+      name: americancentury
+    - tenant: americanfidelity
+      region: wd5
+      site: External
+      type: for_profit
+      name: americanfidelity
+    - tenant: americanredcross
+      region: wd1
+      site: american_red_cross_careers
+      type: for_profit
+      name: americanredcross
+    - tenant: ameriprise
+      region: wd5
+      site: Ameriprise
+      type: for_profit
+      name: ameriprise
+    - tenant: amesconstruction
+      region: wd12
+      site: ames
+      type: for_profit
+      name: amesconstruction
+    - tenant: amfam
+      region: wd1
+      site: Careers
+      type: for_profit
+      name: amfam
+    - tenant: amgen
+      region: wd1
+      site: careers
+      type: for_profit
+      name: amgen
+    - tenant: amn
+      region: wd1
+      site: amn_careers
+      type: for_profit
+      name: amn
+    - tenant: amynta
+      region: wd5
+      site: global
+      type: for_profit
+      name: amynta
+    - tenant: analogdevices
+      region: wd1
+      site: external
+      type: for_profit
+      name: analogdevices
+    - tenant: ancestry
+      region: wd501
+      site: Careers
+      type: for_profit
+      name: ancestry
+    - tenant: andersen
+      region: wd12
+      site: Andersen_External_Career_Site
+      type: for_profit
+      name: andersen
+    - tenant: andersonsinc
+      region: wd1
+      site: TheAndersonsCareers
+      type: for_profit
+      name: andersonsinc
+    - tenant: ankura
+      region: wd5
+      site: ankura
+      type: for_profit
+      name: ankura
+    - tenant: antares
+      region: wd5
+      site: antares
+      type: for_profit
+      name: antares
+    - tenant: aoins
+      region: wd5
+      site: AutoOwners
+      type: for_profit
+      name: aoins
+    - tenant: applebank
+      region: wd5
+      site: applebankcareers
+      type: for_profit
+      name: applebank
+    - tenant: applied
+      region: wd501
+      site: applied
+      type: for_profit
+      name: applied
+    - tenant: appliedis
+      region: wd5
+      site: ais_careers
+      type: for_profit
+      name: appliedis
+    - tenant: aptiv
+      region: wd5
+      site: aptiv_careers
+      type: for_profit
+      name: aptiv
+    - tenant: aramsco
+      region: wd1
+      site: aramscocareers
+      type: for_profit
+      name: aramsco
+    - tenant: arbella
+      region: wd5
+      site: Arbella
+      type: for_profit
+      name: arbella
+    - tenant: archgroup
+      region: wd1
+      site: careers
+      type: for_profit
+      name: archgroup
+    - tenant: archildrens
+      region: wd1
+      site: External_Career_Site
+      type: for_profit
+      name: archildrens
+    - tenant: archwellessentials
+      region: wd1
+      site: modercareers
+      type: for_profit
+      name: archwellessentials
+    - tenant: arcticwolf
+      region: wd1
+      site: External
+      type: for_profit
+      name: arcticwolf
+    - tenant: aresmgmt
+      region: wd1
+      site: external
+      type: for_profit
+      name: aresmgmt
+    - tenant: argonne
+      region: wd1
+      site: argonne_careers
+      type: for_profit
+      name: argonne
+    - tenant: arienscompany
+      region: wd5
+      site: external
+      type: for_profit
+      name: arienscompany
+    - tenant: aritzia
+      region: wd3
+      site: External
+      type: for_profit
+      name: aritzia
+    - tenant: arkbluecross
+      region: wd1
+      site: abcbs_external_careers
+      type: for_profit
+      name: arkbluecross
+    - tenant: arlo
+      region: wd12
+      site: External_Careers
+      type: for_profit
+      name: arlo
+    - tenant: arraytechinc
+      region: wd5
+      site: Array_Careers
+      type: for_profit
+      name: arraytechinc
+    - tenant: arrow
+      region: wd1
+      site: ac
+      type: for_profit
+      name: arrow
+    - tenant: arrowstreetcapital
+      region: wd5
+      site: arrowstreet
+      type: for_profit
+      name: arrowstreetcapital
+    - tenant: ascendperformancematerials
+      region: wd1
+      site: ascend
+      type: for_profit
+      name: ascendperformancematerials
+    - tenant: ascensushr
+      region: wd1
+      site: ascensuscareers
+      type: for_profit
+      name: ascensushr
+    - tenant: asda
+      region: wd103
+      site: AsdaJobs
+      type: for_profit
+      name: asda
+    - tenant: asmglobal
+      region: wd1
+      site: careers
+      type: for_profit
+      name: asmglobal
+    - tenant: asml
+      region: wd3
+      site: asmlext1
+      type: for_profit
+      name: asml
+    - tenant: aspendental
+      region: wd1
+      site: careers_aspen_dental
+      type: for_profit
+      name: aspendental
+    - tenant: aspentech
+      region: wd5
+      site: aspentech
+      type: for_profit
+      name: aspentech
+    - tenant: assetmark
+      region: wd5
+      site: AssetMark_Careers
+      type: for_profit
+      name: assetmark
+    - tenant: associatedbank
+      region: wd1
+      site: external_careers
+      type: for_profit
+      name: associatedbank
+    - tenant: assurant
+      region: wd1
+      site: Assurant_Careers
+      type: for_profit
+      name: assurant
+    - tenant: astemo
+      region: wd102
+      site: Global_Career_Site
+      type: for_profit
+      name: astemo
+    - tenant: astrazeneca
+      region: wd3
+      site: alexion
+      type: for_profit
+      name: astrazeneca
+    - tenant: astreya
+      region: wd5
+      site: life-at-astreya-opportunities
+      type: for_profit
+      name: astreya
+    - tenant: asu
+      region: wd1
+      site: asustaffcareers
+      type: for_profit
+      name: asu
+    - tenant: asuep
+      region: wd5
+      site: ASUFoundation
+      type: for_profit
+      name: asuep
+    - tenant: asurion
+      region: wd5
+      site: asurioncareers_us
+      type: for_profit
+      name: asurion
+    - tenant: atcllc
+      region: wd5
+      site: atcllc
+      type: for_profit
+      name: atcllc
+    - tenant: athenahealth
+      region: wd1
+      site: External
+      type: for_profit
+      name: athenahealth
+    - tenant: athene
+      region: wd5
+      site: Apollo_Careers
+      type: for_profit
+      name: athene
+    - tenant: atriumhospitality
+      region: wd5
+      site: atriumhospitality
+      type: for_profit
+      name: atriumhospitality
+    - tenant: att
+      region: wd1
+      site: attcollege
+      type: for_profit
+      name: att
+    - tenant: auroragov
+      region: wd1
+      site: careers
+      type: for_profit
+      name: auroragov
+    - tenant: austalusa
+      region: wd1
+      site: austal
+      type: for_profit
+      name: austalusa
+    - tenant: austincc
+      region: wd1
+      site: external
+      type: for_profit
+      name: austincc
+    - tenant: austintexas
+      region: wd5
+      site: COA_Careers
+      type: for_profit
+      name: austintexas
+    - tenant: autodesk
+      region: wd1
+      site: Ext
+      type: for_profit
+      name: autodesk
+    - tenant: autonation
+      region: wd5
+      site: Careers
+      type: for_profit
+      name: autonation
+    - tenant: autostore
+      region: wd3
+      site: autostore
+      type: for_profit
+      name: autostore
+    - tenant: avaap
+      region: wd501
+      site: AvaapCareers
+      type: for_profit
+      name: avaap
+    - tenant: availity
+      region: wd1
+      site: availity_careers_us
+      type: for_profit
+      name: availity
+    - tenant: avav
+      region: wd1
+      site: avav
+      type: for_profit
+      name: avav
+    - tenant: avera
+      region: wd5
+      site: avera-careers
+      type: for_profit
+      name: avera
+    - tenant: aveva
+      region: wd3
+      site: aveva_careers
+      type: for_profit
+      name: aveva
+    - tenant: aviagen
+      region: wd1
+      site: aviagen-careers
+      type: for_profit
+      name: aviagen
+    - tenant: avisbudget
+      region: wd1
+      site: ABG_Careers
+      type: for_profit
+      name: avisbudget
+    - tenant: aviva
+      region: wd1
+      site: Aviva_Investors_External
+      type: for_profit
+      name: aviva
+    - tenant: avnet
+      region: wd1
+      site: external
+      type: for_profit
+      name: avnet
+    - tenant: awepeople
+      region: wd3
+      site: Grad_Careers
+      type: for_profit
+      name: awepeople
+    - tenant: awg
+      region: wd3
+      site: broadbean_external
+      type: for_profit
+      name: awg
+    - tenant: axalta
+      region: wd1
+      site: axalta
+      type: for_profit
+      name: axalta
+    - tenant: axcelis
+      region: wd1
+      site: axcelis
+      type: for_profit
+      name: axcelis
+    - tenant: axiomspace
+      region: wd5
+      site: External_Career_Site
+      type: for_profit
+      name: axiomspace
+    - tenant: axis
+      region: wd3
+      site: external_career_site
+      type: for_profit
+      name: axis
+    - tenant: axiscapital
+      region: wd1
+      site: axiscareers
+      type: for_profit
+      name: axiscapital
+    - tenant: axos
+      region: wd5
+      site: axos
+      type: for_profit
+      name: axos
+    - tenant: azenta
+      region: wd1
+      site: AzentaJobs
+      type: for_profit
+      name: azenta
+    - tenant: azmag
+      region: wd108
+      site: magcareers
+      type: for_profit
+      name: azmag
+    - tenant: babson
+      region: wd1
+      site: Faculty
+      type: for_profit
+      name: babson
+    - tenant: babson
+      region: wd1
+      site: Staff
+      type: for_profit
+      name: babson
+    - tenant: bacardi
+      region: wd3
+      site: Jobs_Bacardi
+      type: for_profit
+      name: bacardi
+    - tenant: badgermeter
+      region: wd5
+      site: us_careersite
+      type: for_profit
+      name: badgermeter
+    - tenant: bah
+      region: wd1
+      site: Confidential
+      type: for_profit
+      name: bah
+    - tenant: bah
+      region: wd1
+      site: bah_jobs
+      type: for_profit
+      name: bah
+    - tenant: baincapital
+      region: wd1
+      site: External_Public
+      type: for_profit
+      name: baincapital
+    - tenant: baird
+      region: wd1
+      site: careers
+      type: for_profit
+      name: baird
+    - tenant: bakerhughes
+      region: wd5
+      site: BakerHughes
+      type: for_profit
+      name: bakerhughes
+    - tenant: bakertilly
+      region: wd5
+      site: BTCareers
+      type: for_profit
+      name: bakertilly
+    - tenant: baldwin
+      region: wd1
+      site: Baldwin
+      type: for_profit
+      name: baldwin
+    - tenant: baltimorecity
+      region: wd1
+      site: External
+      type: for_profit
+      name: baltimorecity
+    - tenant: bankatfirst
+      region: wd1
+      site: ffb
+      type: for_profit
+      name: bankatfirst
+    - tenant: bankeasy
+      region: wd5
+      site: bank-easy-job-openings
+      type: for_profit
+      name: bankeasy
+    - tenant: bannerhealth
+      region: wd108
+      site: Careers
+      type: for_profit
+      name: bannerhealth
+    - tenant: baptistjax
+      region: wd1
+      site: External_Careers
+      type: for_profit
+      name: baptistjax
+    - tenant: barclays
+      region: wd3
+      site: External_Career_Site_Barclays
+      type: for_profit
+      name: barclays
+    - tenant: barnard
+      region: wd1
+      site: Staff
+      type: for_profit
+      name: barnard
+    - tenant: barr
+      region: wd1
+      site: barrcareers
+      type: for_profit
+      name: barr
+    - tenant: barrywehmiller
+      region: wd1
+      site: BWConfidential
+      type: for_profit
+      name: barrywehmiller
+    - tenant: basspro
+      region: wd1
+      site: careers
+      type: for_profit
+      name: basspro
+    - tenant: baxter
+      region: wd1
+      site: baxter
+      type: for_profit
+      name: baxter
+    - tenant: baystatehealth
+      region: wd12
+      site: External_Careers
+      type: for_profit
+      name: baystatehealth
+    - tenant: bb
+      region: wd3
+      site: QNX
+      type: for_profit
+      name: bb
+    - tenant: bbh
+      region: wd5
+      site: BBH
+      type: for_profit
+      name: bbh
+    - tenant: bbinsurance
+      region: wd1
+      site: careers
+      type: for_profit
+      name: bbinsurance
+    - tenant: bbva
+      region: wd3
+      site: BBVA
+      type: for_profit
+      name: bbva
+    - tenant: bcbsa
+      region: wd1
+      site: careers
+      type: for_profit
+      name: bcbsa
+    - tenant: bcbsaz
+      region: wd1
+      site: bcbsazcareers
+      type: for_profit
+      name: bcbsaz
+    - tenant: bcbsks
+      region: wd1
+      site: External
+      type: for_profit
+      name: bcbsks
+    - tenant: bcbsla
+      region: wd1
+      site: Generation_Blue
+      type: for_profit
+      name: bcbsla
+    - tenant: bcbsma
+      region: wd5
+      site: bcbsma
+      type: for_profit
+      name: bcbsma
+    - tenant: bcbsri
+      region: wd1
+      site: BCBSRICareers
+      type: for_profit
+      name: bcbsri
+    - tenant: bcbst
+      region: wd1
+      site: external
+      type: for_profit
+      name: bcbst
+    - tenant: bci
+      region: wd10
+      site: BCI_Careers
+      type: for_profit
+      name: bci
+    - tenant: bcidaho
+      region: wd5
+      site: BCI
+      type: for_profit
+      name: bcidaho
+    - tenant: bdc
+      region: wd10
+      site: BDC_Careers
+      type: for_profit
+      name: bdc
+    - tenant: bdx
+      region: wd1
+      site: US_EARLY_TALENT_SITE
+      type: for_profit
+      name: bdx
+    - tenant: bdx
+      region: wd1
+      site: external_career_site_usa
+      type: for_profit
+      name: bdx
+    - tenant: becu
+      region: wd1
+      site: External
+      type: for_profit
+      name: becu
+    - tenant: beigene
+      region: wd5
+      site: beigene
+      type: for_profit
+      name: beigene
+    - tenant: belk
+      region: wd1
+      site: careers
+      type: for_profit
+      name: belk
+    - tenant: benefis
+      region: wd1
+      site: bhs
+      type: for_profit
+      name: benefis
+    - tenant: bentley
+      region: wd503
+      site: staff
+      type: for_profit
+      name: bentley
+    - tenant: bestbuycanada
+      region: wd3
+      site: BestBuyCA_Career
+      type: for_profit
+      name: bestbuycanada
+    - tenant: betmgminc
+      region: wd5
+      site: BetMGM
+      type: for_profit
+      name: betmgminc
+    - tenant: bhs
+      region: wd1
+      site: careers
+      type: for_profit
+      name: bhs
+    - tenant: biamp
+      region: wd12
+      site: Biamp
+      type: for_profit
+      name: biamp
+    - tenant: bigcommerce
+      region: wd12
+      site: Commerce
+      type: for_profit
+      name: bigcommerce
+    - tenant: biibhr
+      region: wd3
+      site: external
+      type: for_profit
+      name: biibhr
+    - tenant: bilh
+      region: wd1
+      site: external
+      type: for_profit
+      name: bilh
+    - tenant: biotechne
+      region: wd5
+      site: Biotechne
+      type: for_profit
+      name: biotechne
+    - tenant: bird
+      region: wd3
+      site: BirdConstructionCareers
+      type: for_profit
+      name: bird
+    - tenant: bjswholesaleclub
+      region: wd1
+      site: BJsCareers
+      type: for_profit
+      name: bjswholesaleclub
+    - tenant: blackrock
+      region: wd1
+      site: BlackRock_Early_Careers_Program
+      type: for_profit
+      name: blackrock
+    - tenant: blackstone
+      region: wd1
+      site: blackstone_careers
+      type: for_profit
+      name: blackstone
+    - tenant: bloomberg
+      region: wd1
+      site: bloombergindustrygroup_external_career_site
+      type: for_profit
+      name: bloomberg
+    - tenant: bloomenergy
+      region: wd1
+      site: BloomEnergyCareers
+      type: for_profit
+      name: bloomenergy
+    - tenant: blueorigin
+      region: wd5
+      site: blueorigin
+      type: for_profit
+      name: blueorigin
+    - tenant: bluescopenac
+      region: wd5
+      site: BNACareers
+      type: for_profit
+      name: bluescopenac
+    - tenant: bmc
+      region: wd1
+      site: BMC
+      type: for_profit
+      name: bmc
+    - tenant: bmo
+      region: wd3
+      site: Campus
+      type: for_profit
+      name: bmo
+    - tenant: bmo
+      region: wd3
+      site: external
+      type: for_profit
+      name: bmo
+    - tenant: bobsdf
+      region: wd1
+      site: bobs_careers
+      type: for_profit
+      name: bobsdf
+    - tenant: boeing
+      region: wd1
+      site: external_careers
+      type: for_profit
+      name: boeing
+    - tenant: boeing
+      region: wd1
+      site: external_subsidiary
+      type: for_profit
+      name: boeing
+    - tenant: bonterra
+      region: wd1
+      site: bonterratech
+      type: for_profit
+      name: bonterra
+    - tenant: boone
+      region: wd503
+      site: Careers
+      type: for_profit
+      name: boone
+    - tenant: borgwarner
+      region: wd5
+      site: BorgWarner_Careers
+      type: for_profit
+      name: borgwarner
+    - tenant: boseallaboutme
+      region: wd503
+      site: Bose_Careers
+      type: for_profit
+      name: boseallaboutme
+    - tenant: bostondynamics
+      region: wd1
+      site: Boston_Dynamics
+      type: for_profit
+      name: bostondynamics
+    - tenant: boydcorp
+      region: wd12
+      site: Boyd_Careers
+      type: for_profit
+      name: boydcorp
+    - tenant: boydgroup
+      region: wd1
+      site: boydcareers
+      type: for_profit
+      name: boydgroup
+    - tenant: boystown
+      region: wd1
+      site: boystowncareers
+      type: for_profit
+      name: boystown
+    - tenant: bpinternational
+      region: wd3
+      site: bpPrivateExternalCareersSite
+      type: for_profit
+      name: bpinternational
+    - tenant: brambles
+      region: wd5
+      site: brambles_careers
+      type: for_profit
+      name: brambles
+    - tenant: brandeis
+      region: wd5
+      site: Jobs
+      type: for_profit
+      name: brandeis
+    - tenant: braunintertec
+      region: wd5
+      site: brauninterteccareers
+      type: for_profit
+      name: braunintertec
+    - tenant: broadcom
+      region: wd1
+      site: External_Career
+      type: for_profit
+      name: broadcom
+    - tenant: broadridge
+      region: wd5
+      site: Careers
+      type: for_profit
+      name: broadridge
+    - tenant: broadviewfcu
+      region: wd1
+      site: broadviewfcucareers
+      type: for_profit
+      name: broadviewfcu
+    - tenant: brocku
+      region: wd3
+      site: brocku_careers
+      type: for_profit
+      name: brocku
+    - tenant: brookfield
+      region: wd5
+      site: brookfield
+      type: for_profit
+      name: brookfield
+    - tenant: brooksauto
+      region: wd1
+      site: Brooks_External_Site
+      type: for_profit
+      name: brooksauto
+    - tenant: brown
+      region: wd5
+      site: staff-careers-brown
+      type: for_profit
+      name: brown
+    - tenant: brownhealth
+      region: wd12
+      site: External_Careers
+      type: for_profit
+      name: brownhealth
+    - tenant: brunswick
+      region: wd1
+      site: search
+      type: for_profit
+      name: brunswick
+    - tenant: bsu
+      region: wd12
+      site: External
+      type: for_profit
+      name: bsu
+    - tenant: bucknell
+      region: wd1
+      site: External
+      type: for_profit
+      name: bucknell
+    - tenant: buildertrend
+      region: wd108
+      site: External_Careers
+      type: for_profit
+      name: buildertrend
+    - tenant: bupa
+      region: wd3
+      site: ext_career
+      type: for_profit
+      name: bupa
+    - tenant: burlington
+      region: wd5
+      site: BurlingtonCareers
+      type: for_profit
+      name: burlington
+    - tenant: busey
+      region: wd503
+      site: busey
+      type: for_profit
+      name: busey
+    - tenant: bydeluxe
+      region: wd5
+      site: Deluxe_External
+      type: for_profit
+      name: bydeluxe
+    - tenant: byu
+      region: wd1
+      site: byu-careers
+      type: for_profit
+      name: byu
+    - tenant: caa
+      region: wd1
+      site: Careers
+      type: for_profit
+      name: caa
+    - tenant: cableone
+      region: wd1
+      site: Cable_One_External_Careers
+      type: for_profit
+      name: cableone
+    - tenant: caci
+      region: wd1
+      site: external
+      type: for_profit
+      name: caci
+    - tenant: cadence
+      region: wd1
+      site: External_Careers
+      type: for_profit
+      name: cadence
+    - tenant: cadence
+      region: wd1
+      site: OpenEye_Careers
+      type: for_profit
+      name: cadence
+    - tenant: cae
+      region: wd3
+      site: career
+      type: for_profit
+      name: cae
+    - tenant: cai
+      region: wd5
+      site: computer_aid
+      type: for_profit
+      name: cai
+    - tenant: calibercollision
+      region: wd1
+      site: protech
+      type: for_profit
+      name: calibercollision
+    - tenant: calistacorp
+      region: wd1
+      site: calistabrice
+      type: for_profit
+      name: calistacorp
+    - tenant: calistacorp
+      region: wd1
+      site: yulista
+      type: for_profit
+      name: calistacorp
+    - tenant: calix
+      region: wd1
+      site: External
+      type: for_profit
+      name: calix
+    - tenant: cambiumlearning
+      region: wd1
+      site: camb
+      type: for_profit
+      name: cambiumlearning
+    - tenant: cambria
+      region: wd1
+      site: cambria_careers
+      type: for_profit
+      name: cambria
+    - tenant: cambridgeassociates
+      region: wd5
+      site: Handshake
+      type: for_profit
+      name: cambridgeassociates
+    - tenant: campaignmonitor
+      region: wd5
+      site: marigold
+      type: for_profit
+      name: campaignmonitor
+    - tenant: campbellsoup
+      region: wd5
+      site: ExternalCareers_GlobalSite
+      type: for_profit
+      name: campbellsoup
+    - tenant: campingworld
+      region: wd5
+      site: Jobs
+      type: for_profit
+      name: campingworld
+    - tenant: canadiansolar
+      region: wd5
+      site: CanadianSolar
+      type: for_profit
+      name: canadiansolar
+    - tenant: canadiantirecorporation
+      region: wd3
+      site: Enterprise_External_Careers_Site
+      type: for_profit
+      name: canadiantirecorporation
+    - tenant: candescent
+      region: wd501
+      site: Hiring
+      type: for_profit
+      name: candescent
+    - tenant: canvasinc
+      region: wd108
+      site: Canvas
+      type: for_profit
+      name: canvasinc
+    - tenant: capgroup
+      region: wd1
+      site: capitalgroupcareers
+      type: for_profit
+      name: capgroup
+    - tenant: capitalhealth
+      region: wd1
+      site: CapitalHealthCareers
+      type: for_profit
+      name: capitalhealth
+    - tenant: capitalone
+      region: wd12
+      site: Capital_One
+      type: for_profit
+      name: capitalone
+    - tenant: capri
+      region: wd1
+      site: jimmychoocareers
+      type: for_profit
+      name: capri
+    - tenant: cardinalhealth
+      region: wd1
+      site: EXT
+      type: for_profit
+      name: cardinalhealth
+    - tenant: cardworks
+      region: wd12
+      site: Merrick_Bank_External
+      type: for_profit
+      name: cardworks
+    - tenant: caresource
+      region: wd1
+      site: caresource
+      type: for_profit
+      name: caresource
+    - tenant: carilionclinic
+      region: wd12
+      site: External_Careers
+      type: for_profit
+      name: carilionclinic
+    - tenant: carislifesciences
+      region: wd12
+      site: cls
+      type: for_profit
+      name: carislifesciences
+    - tenant: carleton
+      region: wd1
+      site: CarletonCareers
+      type: for_profit
+      name: carleton
+    - tenant: carmax
+      region: wd1
+      site: External
+      type: for_profit
+      name: carmax
+    - tenant: carters
+      region: wd1
+      site: carterscareers
+      type: for_profit
+      name: carters
+    - tenant: cat
+      region: wd5
+      site: caterpillarcareers
+      type: for_profit
+      name: cat
+    - tenant: cat
+      region: wd5
+      site: solarturbines
+      type: for_profit
+      name: cat
+    - tenant: cboe
+      region: wd1
+      site: External_Career_CBOE
+      type: for_profit
+      name: cboe
+    - tenant: cbrands
+      region: wd5
+      site: CBI_External_Careers
+      type: for_profit
+      name: cbrands
+    - tenant: cc
+      region: wd3
+      site: ChanelCareers
+      type: for_profit
+      name: cc
+    - tenant: cccis
+      region: wd1
+      site: broadbean_external
+      type: for_profit
+      name: cccis
+    - tenant: cdk
+      region: wd1
+      site: cdk
+      type: for_profit
+      name: cdk
+    - tenant: cdpq
+      region: wd10
+      site: CDPQ
+      type: for_profit
+      name: cdpq
+    - tenant: cdw
+      region: wd5
+      site: careers
+      type: for_profit
+      name: cdw
+    - tenant: cecentertainment
+      region: wd5
+      site: CEC_Careers
+      type: for_profit
+      name: cecentertainment
+    - tenant: cengage
+      region: wd5
+      site: CengageNorthAmericaCareers
+      type: for_profit
+      name: cengage
+    - tenant: cenhud
+      region: wd5
+      site: cenhud
+      type: for_profit
+      name: cenhud
+    - tenant: cenovus
+      region: wd3
+      site: careers
+      type: for_profit
+      name: cenovus
+    - tenant: centene
+      region: wd5
+      site: Centene_External
+      type: for_profit
+      name: centene
+    - tenant: centerstone
+      region: wd5
+      site: centerstonecareers
+      type: for_profit
+      name: centerstone
+    - tenant: centific
+      region: wd1
+      site: Centific_Global
+      type: for_profit
+      name: centific
+    - tenant: centrica
+      region: wd3
+      site: Centrica
+      type: for_profit
+      name: centrica
+    - tenant: centricsoftware
+      region: wd501
+      site: centric
+      type: for_profit
+      name: centricsoftware
+    - tenant: cerence
+      region: wd5
+      site: Cerence
+      type: for_profit
+      name: cerence
+    - tenant: ceritypartners
+      region: wd12
+      site: ceritypartnerscareers
+      type: for_profit
+      name: ceritypartners
+    - tenant: cff
+      region: wd504
+      site: explore-career-opportunities
+      type: for_profit
+      name: cff
+    - tenant: cgm
+      region: wd3
+      site: cgm
+      type: for_profit
+      name: cgm
+    - tenant: chamberlain
+      region: wd1
+      site: chamberlain_group
+      type: for_profit
+      name: chamberlain
+    - tenant: championx
+      region: wd1
+      site: championx_external
+      type: for_profit
+      name: championx
+    - tenant: charlottenc
+      region: wd12
+      site: citgov
+      type: for_profit
+      name: charlottenc
+    - tenant: chartermfg
+      region: wd5
+      site: Charter_Careers
+      type: for_profit
+      name: chartermfg
+    - tenant: chaucergroup
+      region: wd3
+      site: chaucer_group_careers
+      type: for_profit
+      name: chaucergroup
   smartrecruiters:
     companies:
     - token: Wish
@@ -18641,6 +20213,8 @@ sources:
     - token: wjcompany
       type: for_profit
     - token: xppower2
+      type: for_profit
+    - token: LLNL
       type: for_profit
   workable:
     accounts:
