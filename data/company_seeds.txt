@@ -502,3 +502,788 @@ osano
 ketch
 didomi
 secureprivacy
+# appended by extract_ats_from_urls.py on 2026-12-06
+1000.software
+23 Technologies
+4Degrees
+500Tech
+8th Light
+Abstract
+Accredible
+Acko
+Acumen
+Adaface
+AdCellerant
+Adeva
+AdEx Network
+Admiral
+Adnymics
+Adthena
+Advocate Health / Atrium phenom
+Adyen
+Affinipay
+Agency Enterprise Studio
+Ageno
+AgileMD
+AImotive
+Airbase
+all about apps GmbH
+Allegro
+Alluxi
+AlphaSights
+AMAGI
+Anderson Merchandisers
+Angaza
+Anyfin
+Aparkado
+Apollo Agriculture
+AppState
+Articulate
+Artsy
+Ascension phenom
+ASI Data Science
+ASOS
+Ataccama
+Atlan
+Auto1
+Automattic
+AutoScout24
+Avarteq GmbH
+Axelerant
+Axiacore
+Axios
+Babylon Health iOS Team
+Backbase
+BAE Systems Digital Intelligence
+Barracuda View Team
+Basecamp
+BCW Group
+Beam Benefits
+Belka
+Bemind
+Benefex
+Benshi.ai
+Betterment
+BetterPT
+bevelop
+BigaBid
+BigBinary
+BioConnect
+Bitchief Technology Services
+bitExpert AG
+Bitpanda
+Bits of Love
+Bitso
+Blackdot Solutions
+BlackTech
+Bleacher Report
+Blendle
+blogfoster
+Bloom Works
+Blue Bottle Coffee
+Bluesoft
+Bocoup
+BookingSync
+BoomTown
+Botika
+Bouvet
+BrainStation-23
+Bramble
+Breather
+BrightHR
+brightwheel
+Broad Institute's Data Sciences Platform
+Brooklyn Data Co
+btw
+Bubblin Superbooks
+Buffer
+Bugcrowd
+Built In
+Busbud
+ByBox
+BYU OIT
+Cabify
+CACI Rome
+Calendly
+Capgemini UK Java Team
+Careera
+CARTO
+CASHLINK
+Causeway
+Chapman
+Checkout 51
+Chef
+Chesapeake Technology
+CHG-MERIDIAN
+Children's Hospital Colorado phenom
+Children's Hospital Los Angeles phenom
+Children's National (Phenom front; also Workday) phenom
+CircleCI
+City of Boston's Analytics Team
+CJ Affiliate
+Clara Lending
+ClickMagick
+Clockwork Consulting
+Cloud Consultants
+CloudBees
+ClusterDev
+Code Orange
+Cogent Labs
+Cognitran
+Cogram
+ColoState
+combyne
+Comcast India Engineering Center
+COMPEON
+Concordia Publishing House
+Condé Nast International
+Container Solutions
+Contino
+Convious
+Cookpad
+Coorp Academy
+Corewell Health phenom
+Cosium
+Cossack Labs
+CoverHound, Inc.
+Cox Enterprises
+COYO
+Crownstone
+cube19
+Cueston
+Cultivate
+Culture Foundry
+CurrencyTransfer
+CX_1 Ascension oracle
+CX_1 ETSU
+CX_1 evac
+CX_1 Maine
+CX_1 Memphis
+CX_1 Stanford
+CX_1 Tulane
+CX_1 UCSF
+CX_1 UMB
+CX_1 UTSys_TN
+CX_1 Vandy
+CX_1 Wyoming
+CX_1001 Texas Children's oracle
+CX_1002 UTHSCSA
+CX_2001 Cedars-Sinai oracle
+CX_2001 Rice
+CX Baylor
+Dare
+Dartmouth
+Data Theorem
+DataChef
+DataMade
+Dayton":"https://careers.pageuppeople.com/875/cw/en-us/listing/
+Def Method
+Delaware":"https://careers.udel.edu/en-us/listing/
+Delivery Much
+Dentolo
+Deskbookers
+DeSmart
+DEV
+DevBoost
+Development Seed
+Devfolio
+DevsData
+DG-i
+DICE
+Digia
+Digitally Imported
+DigitalService
+Dixa
+Doctolib
+Doist
+Dollar Shave Club
+Double Nines
+Draft Fantasy
+Draftbit
+Drawbotics
+drchrono
+Drivy
+DroneDeploy
+DuckDuckGo
+EatSleepRIDE
+Eaze
+eBay Kleinanzeigen
+Ecaresoft
+Echobind
+ECU
+Edenspiekermann
+EF Education First
+Efishery
+Eidu
+El Niño
+El Passion
+Electric Pulp
+Elements Interactive
+Ellucian
+elmah.io
+Emarsys
+Emergent Software
+End Point Dev
+Endava
+Engel & Völkers Technology
+Enhancv
+Enki
+Equal Experts
+Ericsson
+Etermax
+Etix Everywhere
+EURA NOVA
+EWORX
+Exoscale
+Eyevinn Technology
+Facebook (Front End Engineer)
+Facile.it
+Fairwinds
+Falcon.io
+FastBill
+FeatherFlow
+Fetch Rewards
+Filestage.io
+Findy
+FINE
+FireHire
+Firemind
+Flatfox
+Flower Labs
+Fluidly
+Fold
+Fonoa
+Food52
+Fooji
+Form3
+Founders
+Foundry Interactive
+Fourthwall
+Frappe
+FreeAgent
+Freeletics
+Frontside
+Full Facing
+Funda
+FundApps
+Garmin
+Garner
+Gasket Games
+Gemini
+GenUI
+Ghost Inspector
+GitHub
+GitLab
+Glassdoor
+Glints
+GoJek
+Gower Street Analytics
+Grace Hill
+Graffino
+Grafton Studio
+Gram Games
+Gramercy Tech
+Grape
+Graph Digital
+Graphicacy
+Graphistry
+Gridscale
+Hackensack Meridian Health phenom
+Hacktiv8
+Harvard Library Innovation Lab
+Hashnode
+Hashrocket
+HE:labs
+HeavenHR
+HelloFresh
+Hero Digital
+Heroku
+HigherEdJobs
+Hill Holliday
+Hireology
+Hiventive
+HN Who's Hiring
+Hofstra
+Holaluz - Platform Team
+HoloBuilder
+Housemarque
+https://api.ashbyhq.com/posting-api/job-board/{slug}`
+https://api.lever.co/v0/postings/{slug}?mode=json`
+https://api.smartrecruiters.com/v1/companies/LLNL/postings
+https://api.smartrecruiters.com/v1/companies/{slug}/postings/{id}`
+https://boards-api.greenhouse.io/v1/boards/{slug}/jobs`
+https://broadinstitute.avature.net/en_US/careers/SearchJobs/
+https://buffer.com/journey
+https://careers.childrensnational.org
+https://careers.fredhutch.org
+https://careers.ll.mit.edu/
+https://careers.nemours.org
+https://careers.nyulangone.org
+https://careers.pageuppeople.com/1047/cw/en-us/listing/
+https://careers.pageuppeople.com/763/cw/en-us/listing/
+https://careers.pageuppeople.com/822/cw/en-us/listing/
+https://careers.pageuppeople.com/865/cw/en-us/listing/
+https://careers.pageuppeople.com/875/cw/en-us/listing/
+https://careers.pageuppeople.com/968/cw/en-us/listing/
+https://careers.pnnl.gov/jobs
+https://careers.sdsu.edu/en-us/listing/
+https://careers.slac.stanford.edu/
+https://careers-sri.icims.com/
+https://careers.udel.edu/en-us/listing/
+https://careers.uoregon.edu/en-us/listing/
+https://careersearch.stanford.edu/hcmUI/CandidateExperience/en/sites/SLAC
+https://explore.jobs.ufl.edu/en-us/listing/
+https://fly.io/jobs/`
+https://<host
+https://{host}.bamboohr.com/careers/list`
+https://jobs.advocatehealth.com
+https://jobs.ascension.org
+https://jobs.bcm.edu/
+https://jobs.childrenscolorado.org
+https://jobs.chla.org
+https://jobs.corewellhealth.org
+https://jobs.hackensackmeridianhealth.org
+https://jobs.hopkinsmedicine.org
+https://jobs.hr.uconn.edu/en-us/listing/
+https://jobs.lbl.gov/
+https://jobs.mdanderson.org
+https://jobs.northwell.edu
+https://jobs.nyulangone.org
+https://jobs.ornl.gov/
+https://jobs.providence.org
+https://jobs.stanfordhealthcare.org
+https://jobs.uchealth.org
+https://jobs.uic.edu/
+https://jobs.umms.org
+https://lanl.jobs/
+https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json`
+https://sandia.jobs/jobs/
+https://<tenant
+https://uic.csod.com/ux/ats/careersite/1/home?c=uic
+https://www.employment.mtu.edu/en-us/listing/
+https://www.jhuapl.edu/careers
+https://www.kaiserpermanentejobs.org
+/ https://www.kaiserpermanentejobs.org Kaiser Permanente taleo_or_phenom
+https://www.salk.edu/about/careers/open-positions/
+Humi Inc
+I|O
+Icalia Labs
+Idaho
+Ideamotive
+IDEO
+Indiana Farm Bureau Insurance
+INEVITABLE
+InfoSum
+inKind Capital
+Innoplexus
+Innovia CoLabs
+Integral.
+Intelipost
+Interfrog Produktion GmbH
+InvestSuite
+IONOS SE
+IT Experts
+itdesign
+iTrellis
+IUacad
+iZettle
+Jamasoftware
+Jamit Labs
+Jane Technologies (iheartjane.com)
+Jeli
+Jetstack
+Jiminny
+Jitbit
+Jobright public pages
+JobScout RSS feed
+Jobtome
+Johns Hopkins Medicine phenom
+Journal Tech
+Jumbo
+JustWatch
+Kahoot!
+Kata.ai
+Kayako
+KEF Robotics
+Kentucky
+Kiến Guru
+Kinsta
+Kiwi.com
+KNPLabs
+Koala
+KodeKloud
+Kongregate
+Kontainer
+Korbit
+Kulkul Tech
+KUNGFU.AI
+Lab.Coop
+Lab49
+Landing.jobs
+League
+Leapsome
+Legalstart.fr
+Lehigh":"https://careers.pageuppeople.com/865/cw/en-us/listing/
+Liberty Mutual
+Librato
+Lightricks
+LinkAja
+LinkResearchTools
+Linx Systems
+lise GmbH
+Listium
+Litmus
+LittleThings
+Lob
+Locastic
+Logic Soft
+LonRes
+LookBookHQ
+Loyola
+Luna
+Lyft's Mobile Team
+Lykon
+Made Tech
+Major League Soccer
+MakeMusic
+Marquette
+Marshall
+Mavenlink
+Maxio
+Maxwell Health
+MD Anderson phenom
+Me & Company
+MealMe
+Media Pop
+Meltwater
+Mercado Livre
+Mercatus
+Metro Markets
+mfind
+milch & zucker
+Minute Media
+Mirumee
+Mixmax
+Mobile Reality
+MobileCashout
+Mobilethinking
+Mode
+MokaHR
+Molten Cloud
+Moneytree Front-end Web Team
+Monite
+MontanaState
+Monzo
+MTSU":"https://careers.pageuppeople.com/1047/cw/en-us/listing/"}
+MTU":"https://www.employment.mtu.edu/en-us/listing/
+Mutual Mobile
+Mutual of Omaha
+Mutually Human Software
+MyHeritage
+Naologic
+Native Instruments
+NCAT
+NCCU
+NCSU
+Nebraska
+Nemours Children's phenom
+Neoteric
+NerdWallet
+Netlandish
+Neulabs
+Neural Lab
+New Relic
+NewStore
+Nexapp
+Nexcess.net
+Nimble
+Niteoweb
+Nitro
+Nmbrs
+Noa
+NodeSource
+Nomoko,camera
+Norbsoft
+NordPass
+Northwell Health phenom
+Nova Care
+NoviCap
+Novoda
+Novus Partners
+Nozbe
+numberly
+numer.ai
+Nutshell
+NYU Langone Health (alt) phenom
+NYU Langone Health phenom_or_silkroad
+O'Reilly Media
+Oak Street Health
+Oakland
+Object Partners, Inc.
+Objective, Inc.
+OCTO Technology
+ODU
+OhioU
+Olist
+OneSignal
+Ontame.io
+optilyz
+Optum
+Ori
+OSISM
+Outlandish
+Pacific
+Paessler AG
+Pagar.me
+Pager
+PagerDuty
+Parabol
+Pariveda Solutions
+Passiv
+Pathos Ethos
+Paybase
+PayByPhone
+Peaksware Companies (TrainingPeaks, TrainHeroic, MakeMusic)
+Persona
+Pex
+Phoodster
+Pismo
+Pixium Digital
+Plane
+Platform.sh
+Platform45
+Platogo Interactive Entertainment GmbH
+Pleo
+Plivo
+Poki
+Popstand
+Popular Pays
+Posit
+Pragmateam
+Primary
+Progressive
+PromptWorks
+PropertyCaptain
+Providence phenom
+Proxy
+Pygmalios
+Quiet Light Communications
+Quizizz
+Quizlet
+Ragnarson
+Railscarma
+Railslove
+Raising IT
+RapidAPI
+Rapptr Labs
+Reaktor
+Rebase Consulting
+Red Badger
+Red Balloon Security
+Redgate
+Reducer
+Reflektive
+Relabe
+Rentify
+Resin.io
+RestaurantOps
+Retail Pulse
+Rever
+ReviewTrackers
+Rex Software
+Rizk.com
+Rocket Alumni Solutions
+Rocket Travel
+Rockode
+Rose Digital
+Ruangguru
+RubyGarage
+Rutgers
+RVU
+Séntisis
+SAF Group
+SafeButler
+Sahaj Software
+Sailing Byte
+Sakari
+SaleCycle
+Salesfive
+Schibsted Tech Polska
+SDSU":"https://careers.sdsu.edu/en-us/listing/
+SearchApi
+Sensor Tower
+Sensu
+SerpApi
+Sertis
+SetonHall":"https://careers.pageuppeople.com/763/cw/en-us/listing/
+Ship&co
+Shogun
+Shortcut
+SHSU
+ShuttleCloud
+Signal AI
+SigNoz
+Simpli.fi
+SimpliField
+SimplifyJobs New-Grad-Positions listings.json
+Sixt
+Skylight Digital
+Skyrise Pro
+Small Improvements
+Smile.io
+Social Tables
+Softwear
+Sogilis
+SouthAlabama
+SouthCarolina
+Springer Nature (Asia)
+SpronQ
+Squadcast
+Square
+Square Sense
+Srijan Technologies
+Stacc
+Stackgenie
+Stanford Health Care (Gate 8 CAP — scan only) phenom
+Stardog Union
+StashAway
+Statflo
+store2be
+Storytel
+Stride Consulting
+Structura Biotechnology
+STRV
+STYLABS
+Subvertical (VerticalChange)
+Sulvo
+SumUp
+SuperAwesome
+SurveySparrow
+SVTi (Sveriges Television)
+Swiftly
+Symphony Commerce
+Symplicity
+SysGarage
+TableCheck
+Tailor Brands
+tails.com
+Take-Two Interactive
+Tandem
+Tanooki Labs
+Tara AI
+Tattoodo
+Taxdoo
+Teamwork.com
+Ten Thousand Coffees
+Tesco PLC
+Textio
+TGScope
+The LEGO Group
+The Nerdery
+Thinkmill
+Thinslices
+thoughtbot
+ThoughtWorks
+ThoughtWorks Singapore
+ThreatSpike Labs
+Tilde
+Timbuktu
+Timeless
+Tipalti
+Toowoxx
+Toucan Toco
+Touché
+TrademarkVision
+TrainHeroic
+TrainingPeaks
+Transparent Classroom
+Trendency
+TripStack
+Trivago
+Truefit
+Truora
+Truss
+TSU
+TSU_TN
+TTU
+TuneIn
+Tuskegee
+Twistlock
+Typito
+UAB
+Ubots
+UCHealth phenom
+UConn":"https://jobs.hr.uconn.edu/en-us/listing/
+{"UF":"https://explore.jobs.ufl.edu/en-us/listing/
+UGA
+UMassBoston":"https://careers.pageuppeople.com/822/cw/en-us/listing/
+Unbounce
+Unboxed
+UNC
+UNCC
+UNCW
+Unearth
+University of Maryland Medical System phenom
+UNK
+UNMC
+UNO
+Untappd
+UO":"https://careers.uoregon.edu/en-us/listing/
+Updater
+Upstatement
+Upwave
+Urban Dynamics
+URI
+USF USF
+UTA
+Utah
+UTD
+UTRGV
+UVM
+V7
+Valassis Digital
+Valuemotive
+Varsity Tutors
+Vayu Technology
+Vector Informatik GmbH
+Vena Solutions
+Venminder, Inc.
+Verloop
+Verve
+Verve Industrial Protection
+Villanova
+Vinta Software
+Virtually Human
+Vitality South
+VSX
+VT":"https://careers.pageuppeople.com/968/cw/en-us/listing/
+VTEX
+Waymark
+WCU
+Weedmaps
+Wellfound
+Wells Fargo (Technology Program)
+wemake.services
+WeMod
+Wend
+Weploy
+WeTransfer
+Wheely
+Wikimedia Foundation
+Windy.com
+Wirecard Brasil
+Wiredcraft
+WMU
+Wright
+WyeWorks
+X-Team
+Xebia Security
+XING
+Xplor
+YouGov
+YunoJuno
+Zencargo
+Zenefits (UI Team)
+Zensurance
+Zerodha
+Zweitag
