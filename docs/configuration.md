@@ -24,7 +24,10 @@ YAML policy files. Everything is read relative to the **repo root** — run the 
 | `RESUME_TEMPLATE_DIR` | LaTeX engine template dir | Blank → the bundled `backend/jobscout/resume_templates/`. Override to supply your own `resume_template.tex`. |
 | `RESUME_WRITER_DIR` | Private resume-writing toolkit (`node` engine only) | Its canonical facts, presets, single DOCX builder, and auditor power the legacy tailored-DOCX path. |
 | `TAILORED_RESUME_STORAGE_DIR` | Generated resume storage | Default `./data/tailored-resumes`; local-only and gitignored. The LaTeX engine writes `{profile}/{job}.docx` **and** a sibling `.pdf`. |
-| `EMBED_DAILY_BUDGET` | Max embeds per ingest/refresh run | Default `500`. The Gemini free tier is 1,000 embeds/day **shared** with search + resume-match, so this reserves ~half the day's quota for searching. |
+| `INGEST_FETCH_WORKERS` | Parallel source fetches per ingest | Code default `6`; `env.example` ships `16` (≥ the number of enabled ATS types, so no type queues behind a busy slot). Per-domain rate limits and robots.txt still apply. `1` = sequential. |
+| `ENRICH_WORKERS` | Parallel LLM-enrichment calls per ingest | Default `8`. |
+| `INGEST_WRITE_PACE_SECONDS` | Sleep between successive Weaviate writes during ingest | Default `0.05`. Leaves Weaviate room to serve user reads mid-refresh (without it, concurrent `/api/jobs` calls queued behind the write burst). `0` = fastest ingest, worst read latency while a refresh runs. |
+| `EMBED_DAILY_BUDGET` | Max embeds per ingest/refresh run | Code default `900`; `env.example` sets `500`. The Gemini free tier is 1,000 embeds/day **shared** with search + resume-match, so this reserves ~half the day's quota for searching. |
 | `SCHEDULER_ENABLED` | Daily auto-refresh | Default `false`. Toggle at runtime via Settings or `POST /api/scheduler`. |
 | `SCHEDULER_HOUR` | Hour to run the daily refresh | Default `6`. |
 | `SEED_ON_FIRST_RUN` | One-time first-run job seed | Default `true`. When the index is empty, an embedding key is set, and there's no `seeded_at` marker, a bounded background ingest fills the app so it isn't empty on first open. |
@@ -40,7 +43,19 @@ All optional and env-gated — unset = single local user, DuckDB, local files (t
 Setting `AUTH0_DOMAIN` turns on real login (JWT verified at `api/deps.current_user_id`);
 `SUPABASE_DB_URL`/`DATABASE_URL` switches the relational store to Postgres (DuckDB stays the
 fallback); `SUPABASE_URL`+`SUPABASE_SERVICE_KEY`+`SUPABASE_STORAGE_BUCKET` moves files to Supabase
-Storage. Frontend Auth0 vars (`VITE_AUTH0_*`) live in `frontend/.env`. Full walkthrough +
+Storage. Frontend Auth0 vars (`VITE_AUTH0_*`) live in `frontend/.env`.
+
+| Key | Default | Effect |
+|---|---|---|
+| `AUTH0_DOMAIN` / `AUTH0_AUDIENCE` | blank | Tenant + API identifier; setting the domain turns on JWT (RS256, JWKS) verification. |
+| `REQUIRE_AUTH` | `false` | `true` → 401 for a missing/invalid token (once Auth0 is set). |
+| `DATABASE_URL` / `SUPABASE_DB_URL` | blank | Postgres DSN; either one selects `PostgresRelationalStore`. |
+| `RELATIONAL_BACKEND` | `duckdb` | `postgres` forces Postgres (errors without a DSN); a DSN alone already switches it. |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` | blank | Supabase Storage project + service-role key (server-side only). |
+| `SUPABASE_STORAGE_BUCKET` | `jobscout-files` | Bucket for uploaded and tailored resumes. |
+| `STORAGE_BACKEND` | `auto` | `auto` → Supabase when url+key+bucket are set, else local disk; `local` / `supabase` force one. |
+
+Full walkthrough +
 config matrix: **[docs/auth-and-hosting.md](auth-and-hosting.md)**.
 
 ### LaTeX resume engine — system dependencies

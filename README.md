@@ -25,15 +25,16 @@ JobScout runs as a single local user on DuckDB + local files. Setup: [`docs/auth
 ## What it does (at a glance)
 
 ```
-            ┌──────────── sources (18 adapters) ────────────┐
+            ┌──────────── sources (26 adapters) ────────────┐
             │  ATS boards: Greenhouse, Lever, Ashby, Workday, │
-            │  Workable, Rippling, Recruitee, SmartRecruiters │
-            │  Aggregators: Adzuna, Remotive, RemoteOK, ...   │
+            │  Workable, Rippling, Recruitee, SmartRecruiters,│
+            │  BreezyHR, Teamtailor, Personio, Polymer, ...   │
+            │  Aggregators (off by default): Adzuna, ...      │
             └───────────────────────┬────────────────────────┘
                                      ▼
    normalize → US filter → DeepSeek enrich → Gemini embed → store
                                      ▼
-              Weaviate Cloud (jobs + vectors) + DuckDB (state)
+     Weaviate (jobs + vectors) + DuckDB or Postgres (state)
                                      ▼
         FastAPI  ───────────────►  React UI (Jobs / Shortlist /
                                     Applied / Companies / Match / Profiles)
@@ -116,7 +117,8 @@ Full walkthrough with a sequence diagram: [docs/user-guide.md](docs/user-guide.m
 
 **How fetching works:** all enabled sources are fetched **in parallel** (one worker + one compliant
 HTTP client per source; per-domain rate limits and robots.txt still respected — `INGEST_FETCH_WORKERS`,
-default 6), while enrichment/embedding/writes stay on a single stream. The **For You** feed keeps
+code default 6, `env.example` ships 16), while enrichment/embedding/writes stay on a single stream;
+`INGEST_WRITE_PACE_SECONDS` (0.05 s) spaces out Weaviate writes so searches stay responsive mid-refresh. The **For You** feed keeps
 widening its freshness window (24h → 7d → 1m) until it has ~25 qualified recommendations (display cap
 50), and you can pin an exact window with the *Date posted* pill.
 
@@ -151,8 +153,10 @@ Exact tables + retention: [docs/data-and-storage.md](docs/data-and-storage.md).
 ## Hosting it for more than yourself
 
 JobScout runs today as a single local user, but the core is shaped for multi-user hosting **without a
-rewrite**: the database (DuckDB→Postgres), file storage (local→S3), authentication, and authorization are
-each behind a single swap seam, and per-account limits/quotas resolve through one entitlements function.
+rewrite**: the database (DuckDB→Postgres), file storage (local→Supabase Storage), authentication (Auth0),
+and authorization are each behind a single swap seam, and per-account limits/quotas resolve through one
+entitlements function. The Postgres store, Supabase Storage and Auth0 login are built and env-gated —
+see [docs/auth-and-hosting.md](docs/auth-and-hosting.md).
 
 - **Operator console** — the host monitors accounts and grants/revokes premium via `/api/admin/*` and the
   **Admin** tab (visible to `is_admin`). Per-account LLM/tailor/deep-match usage, storage, and traffic

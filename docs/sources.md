@@ -1,6 +1,6 @@
 # Sources & adapters
 
-JobScout pulls jobs from 20 adapters. They split into a few kinds, which matters both for how you
+JobScout pulls jobs from 26 adapters. They split into a few kinds, which matters both for how you
 add coverage and for how each job is labeled/ranked (see the classification below).
 
 ```mermaid
@@ -8,10 +8,10 @@ flowchart TD
     Q["Your search / watchlist"] --> AGG
     Q --> ATS
     subgraph AGG["Aggregators (global keyword search)"]
-      A1["Adzuna, Remotive, RemoteOK, Arbeitnow,<br/>Jobicy, WorkingNomads, TheMuse, RSS, JobRightAI"]
+      A1["Adzuna, Remotive, RemoteOK, Arbeitnow,<br/>Jobicy, WorkingNomads, TheMuse, Himalayas,<br/>RSS, JobRightAI"]
     end
     subgraph ATS["Per-company ATS boards (you curate slugs)"]
-      A2["Greenhouse, Lever, Ashby, Workable,<br/>Workday, Rippling, Recruitee, SmartRecruiters"]
+      A2["Greenhouse, Lever, Ashby, Workable,<br/>Workday, Rippling, Recruitee, SmartRecruiters,<br/>BreezyHR, Teamtailor, Personio, Trakstar Hire, Polymer"]
     end
     Q --> CUR
     subgraph CUR["Curated feeds & government"]
@@ -38,15 +38,26 @@ flowchart TD
 | Rippling | ATS | `api.rippling.com/.../board/{slug}/jobs` + detail. |
 | Recruitee | ATS | `{slug}.recruitee.com/api/offers/`. |
 | SmartRecruiters | ATS | `api.smartrecruiters.com/v1/companies/{slug}/postings` + detail. Reaches **bigger firms** (Visa, ServiceNow). |
+| BreezyHR | ATS | `{slug}.breezy.hr/json?verbose=true`. |
+| Teamtailor | ATS | `{subdomain}.teamtailor.com/jobs.json` (JSON Feed with schema.org `JobPosting`). |
+| Personio | ATS (XML) | `{company}.jobs.personio.de/xml?language=en`. |
+| Trakstar Hire | ATS | `jsapi.recruiterbox.com/v1/openings?client_name={slug}` (formerly Recruiterbox), paginated. |
+| Polymer | ATS | `api.polymer.co/v1/hire/organizations/{org}/jobs` + detail. |
 | Adzuna | Aggregator | Needs `ADZUNA_APP_ID/KEY`. |
 | Remotive / RemoteOK / WorkingNomads / Jobicy | Aggregator | Remote-focused public APIs. |
 | Arbeitnow | Aggregator | EU-leaning (few US roles). |
 | TheMuse | Aggregator | Public API. |
+| Himalayas | Aggregator | `himalayas.app/jobs/api`, no key; full descriptions + salary inline. Ships `enabled: false` (third-party aggregators are off by default). |
 | RSS | Aggregator | Generic feed reader (e.g. HigherEdJobs). |
 | JobRightAI | Aggregator | Parses SSR JSON; **fragile**, ships `enabled: false`. |
 | Simplify | Curated feed | SimplifyJobs New-Grad-Positions `listings.json` (GitHub, no key). Explicit new-grad US roles with a sponsorship label; citizenship-required / no-sponsorship rows dropped in-adapter. Stamps `new_grad_program`. |
 | USAJobs | Government | `data.usajobs.gov/api/search`; opt-in (`USAJOBS_API_KEY` + `USAJOBS_EMAIL`). Per-keyword queries; citizenship-only postings dropped pre-enrichment. |
 | JobSpy | Scraper | High-risk (LinkedIn/Indeed); `enabled: false`. |
+
+**Default on/off (`sources.yaml`):** every per-company ATS board and the Simplify feed ship enabled.
+All third-party aggregators (Adzuna, Remotive, RemoteOK, Arbeitnow, Jobicy, WorkingNomads, TheMuse,
+Himalayas, RSS, JobRightAI), USAJobs, and JobSpy ship `enabled: false`; turn one on in `sources.yaml`
+(JobSpy also at runtime via `POST /api/sources/overrides`).
 
 All HTTP goes through `CompliantHttpClient` (robots.txt, per-domain rate limit, 429/503 backoff). Adding
 an adapter inherits compliance automatically.

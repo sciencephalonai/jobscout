@@ -3,6 +3,15 @@
 > Purpose: survives any assistant-session loss. Historical plans: `../IMPROVEMENT_PLAN.md`,
 > `../PARALLEL_INGEST_PLAN.md`. Update the Status column in the same change that lands the work.
 
+## Upstream PR #2 merge + docs refresh — 2026-12-09
+
+| ID | Finding | Status |
+|----|---------|--------|
+| M1 | Merge upstream `main` (PR #2, auth0-supabase-hosting) with `--no-ff`; every upstream commit is an ancestor of `main`; no file deleted on either side. Two spec-doc conflicts kept the fork's wording (no personal paths) | ✅ done |
+| M2 | `check_api_docs.py` read `app.routes`, which on current FastAPI holds an included router as one path-less entry, so `/api/admin/*` was invisible to the gate. Now reads `app.openapi()["paths"]`; regression test in `test_routes_registered.py` | ✅ done |
+| M3 | `docs/api.md` is a hand-written endpoint table again (upstream's, updated to every live route), with the Swagger pointer kept and the drift gate passing | ✅ done |
+| M4 | Docs refreshed against code: configuration (hosting env table, `INGEST_FETCH_WORKERS`/`ENRICH_WORKERS`/`INGEST_WRITE_PACE_SECONDS`, `EMBED_DAILY_BUDGET` code default 900), data-and-storage (Postgres + Supabase Storage), sources (26 adapters, default on/off), user guide (verdict/score, H-1B), README, pre-deployment checklist (Auth0/Postgres/Storage built), api-notes (admin router is always mounted) | ✅ done |
+
 ## Sources tooling crash-safe validate cache (phase 5) — 2026-12-06
 
 | ID | Finding | Status |

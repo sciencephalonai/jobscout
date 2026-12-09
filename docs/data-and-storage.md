@@ -1,7 +1,9 @@
 # Data & storage
 
-Where everything is saved, and how to delete it. JobScout is **single-user and local** — no accounts,
-no server-side multi-tenant store.
+Where everything is saved, and how to delete it. Out of the box JobScout is **single-user and local**:
+DuckDB + local files. Setting a Postgres DSN and Supabase Storage keys (see
+[Hosted backend](#hosted-backend-postgres--supabase-storage) below) moves the same tables and files to
+Supabase for multi-user hosting; Weaviate is unchanged in every mode.
 
 ---
 
@@ -58,6 +60,27 @@ tables (`resumes`, `tailored_resumes`, `deep_match_cache`, `user_job_state`) inh
 The registry is repopulated idempotently at startup from `sources.yaml`,
 `sources.discovered.yaml`, and `data/company_targets.yaml`. Deleting DuckDB does not lose the curated
 company list; only live fields such as last-checked timestamps and observed open-role counts reset.
+
+
+## Hosted backend (Postgres + Supabase Storage)
+
+Both stores sit behind a Protocol, so the backend is a config choice, not a code change:
+
+| Data | Local (default) | Hosted | Selected by |
+|---|---|---|---|
+| Relational tables (everything in the DuckDB list above) | `DuckDBRelationalStore` → `jobscout.duckdb` | `PostgresRelationalStore` (`relational_postgres.py`) | `make_relational_store`: a `DATABASE_URL` / `SUPABASE_DB_URL` DSN, or `RELATIONAL_BACKEND=postgres` |
+| Files (uploaded resumes, tailored PDF/DOCX) | `LocalBlobStore` → `data/resumes/`, `data/tailored-resumes/` | `SupabaseBlobStore` (bucket `SUPABASE_STORAGE_BUCKET`) | `make_blob_store`: `STORAGE_BACKEND=auto` + `SUPABASE_URL`/`SUPABASE_SERVICE_KEY` |
+
+- `PostgresRelationalStore` reuses every DuckDB method body and SQL statement (kept to the
+  Postgres-portable subset); it only swaps the connection for a psycopg pool adapter that translates
+  `?` placeholders. Schema is created on first connect, same tables and columns.
+- **Moving local data up:** `python scripts/migrate_duckdb_to_postgres.py --duckdb ./jobscout.duckdb
+  --postgres "$DATABASE_URL"` copies every table; idempotent (`ON CONFLICT DO NOTHING`), so a re-run
+  only fills gaps.
+- Tests: `backend/tests/test_postgres_store.py` runs the store contract against a real Postgres
+  (`TEST_DATABASE_URL`, or a throwaway `postgres:16-alpine` Docker container); it skips when neither
+  is available.
+- Setup and the Auth0 side: [auth-and-hosting.md](auth-and-hosting.md).
 
 ---
 

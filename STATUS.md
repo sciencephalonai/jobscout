@@ -1,5 +1,13 @@
 # JobScout — Honest Status Audit
 
+> **Update (2026-12-09 — upstream PR #2 merged):** `main` now contains upstream's Auth0 + Supabase hosting,
+> Postgres store, LaTeX resume engine and metrics dashboards merge commit; nothing was lost on either side.
+> Hosting is env-gated: with no Auth0/Postgres/Supabase variables set the app is still one local user on
+> DuckDB + local files. Verified locally on Python 3.11 with latest deps: ruff clean, mypy 0 issues,
+> pytest 885 passed / 7 skipped; the 7 gated tests (real Postgres 16 in Docker, real xelatex + pandoc
+> build) pass when those tools are present. The API-docs drift gate was blind to router-mounted routes on
+> current FastAPI; fixed. `docs/api.md` is a full endpoint table again.
+
 > **Update (ingest efficiency — stop re-embedding duplicates):** "500 budget but index only grew +4" was a
 > real bug: `_run_ingestion` ("Get latest jobs") reused enrichment for already-indexed jobs but **still
 > re-embedded + re-upserted them**, burning the daily Gemini embed budget on the ~1,290 jobs you already

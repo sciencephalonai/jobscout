@@ -59,7 +59,9 @@ Job sources (19 adapters)
 
 Fetching is **parallel** (one worker + one `CompliantHttpClient` per source); everything stateful —
 enrichment, the embed budget, database writes, run logs — stays on a **single processing stream**
-(`INGEST_FETCH_WORKERS`, default 6; `1` restores sequential behavior).
+(`INGEST_FETCH_WORKERS`, code default 6, `env.example` ships 16; `1` restores sequential behavior).
+Weaviate writes on that stream are paced by `INGEST_WRITE_PACE_SECONDS` (default 0.05 s) so user
+searches can interleave with an active refresh instead of queuing behind the write burst.
 
 Per-domain pacing (the delay between requests) and the 429/503 cooldown are **shared across every
 `CompliantHttpClient` instance in the process** (class-level state, lock-protected), not scoped to
@@ -155,7 +157,7 @@ at 1,000 embeds/day; ingestion and refresh are budget-capped (`embed_daily_budge
 | Data backends (swappable seams) | Relational: `RelationalStore` Protocol → `DuckDBRelationalStore` (local/test) or `PostgresRelationalStore` (Supabase, psycopg pool). Files: `BlobStore` Protocol → `LocalBlobStore` or `SupabaseBlobStore`. Factories `make_relational_store`/`make_blob_store` pick by env. Weaviate (vectors) unchanged |
 | Frontend | `frontend/src/` (React + Vite + TanStack Query + Tailwind) |
 
-Layering: **routes (`api/main.py`) → services (`services/*`) → repositories (`store.py` Weaviate, `relational.py` DuckDB) → schemas (`models.py`)**. Services are stateless functions taking the open stores as parameters. `RelationalStore` serializes its single DuckDB connection with a re-entrant lock (`_synchronized_methods`) because ingestion runs in a background thread alongside request handlers.
+Layering: **routes (`api/main.py`) → services (`services/*`) → repositories (`store.py` Weaviate, `relational.py` DuckDB / `relational_postgres.py` Postgres) → schemas (`models.py`)**. Services are stateless functions taking the open stores as parameters. `RelationalStore` serializes its single DuckDB connection with a re-entrant lock (`_synchronized_methods`) because ingestion runs in a background thread alongside request handlers; the Postgres store needs no such lock (each call checks out its own pooled connection).
 
 ---
 

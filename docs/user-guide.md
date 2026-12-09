@@ -52,6 +52,28 @@ first run unless you explicitly choose **No active profile**. The selector can s
 - **Apply / Save / Hide** buttons appear on each job.
 - Applied + hidden jobs drop out of the main list automatically.
 
+### How a job's verdict and score are computed
+
+Every job shown against a profile carries a deterministic verdict from `verdict.py` — no LLM call:
+
+- **Reject** — any hard disqualifier, e.g. a title outside your target roles, explicit "no sponsorship" when
+  you need it, a required clearance or citizenship you opted out of, or no verified overlap with the
+  job's technical skills.
+- **Flag** — surfaced but needs checking: sponsorship not mentioned, thin skill evidence, an
+  unsupported central specialty, or a fit score under 0.6.
+- **Apply** — fit score ≥ 0.6 and nothing forcing a flag.
+
+The fit score (0–1) weights skills 35%, title 25%, resume↔job semantic similarity 20%, seniority 10%,
+interests 5%, and remote preference 5%. Without a resume embedding, the semantic share is spread over
+the other terms. Related skills (e.g. PyTorch for a TensorFlow role) earn half credit. Each verdict
+lists its reasons, red flags, matched skills, and gaps in the detail pane.
+
+**H-1B signals.** When you need sponsorship and a posting is silent on it, a **known H-1B sponsor**
+(employer found in public Department of Labor LCA disclosures, loaded by
+`scripts/sync_h1b_sponsors.py`) or a **cap-exempt** employer keeps the role application-ready with a
+"confirm sponsorship" caveat instead of downgrading it. These signals are advisory and never override
+an explicit refusal.
+
 ## Step 3 — Get more jobs
 
 The sidebar's primary button changes with context, and the helper line under it says which you're

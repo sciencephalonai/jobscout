@@ -20,7 +20,8 @@ Global-write routes (`PUT /api/settings`, `POST /api/scheduler`,
 `POST /api/sources/overrides`, `POST /api/maintenance/purge`) write the server
 `.env` / toggle shared scrapers / mutate the global index — open while
 `single_user_mode`, **403 once hosting**. The operator-monitoring router
-(`api/admin.py`) mounts only when hosting, behind `require_admin`.
+(`api/admin.py`) is always mounted; every route in it runs
+`require_admin` (open while `single_user_mode`, then `users.is_admin` only).
 
 **Optional Auth0 login.** Setting `AUTH0_DOMAIN` turns on real login:
 `api/deps.current_user_id` verifies the Bearer JWT (RS256 via JWKS, iss/aud

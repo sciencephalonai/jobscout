@@ -53,9 +53,9 @@ Each already has a **named seam** (Tier 1 left the boundary), so it's a drop-in,
 
 | Item | Effort | Why safe to defer for a trusted group | The seam |
 |---|---|---|---|
-| **Real auth provider** (Google OAuth / email+password) | M | Trusted users; `require_auth` off | replace `api/deps.current_user_id` body + add `users` rows; flip `require_auth` |
-| **Postgres** (vs embedded DuckDB) | M | One process serves a small group fine; DuckDB is single-writer | implement `RelationalStore` Protocol for Postgres + `relational_backend=postgres` |
-| **Object storage** (S3/GCS) for resume/tailored files | S–M | Local disk works on one machine | implement `BlobStore` for S3 + `blob_backend=s3` |
+| **Real auth provider** | ✅ Built (Auth0) | — | `AUTH0_DOMAIN` + `AUTH0_AUDIENCE`, then flip `REQUIRE_AUTH`; see [auth-and-hosting.md](auth-and-hosting.md) |
+| **Postgres** (vs embedded DuckDB) | ✅ Built (`PostgresRelationalStore`) | — | set `DATABASE_URL`/`SUPABASE_DB_URL`; migrate with `scripts/migrate_duckdb_to_postgres.py` |
+| **Object storage** for resume/tailored files | ✅ Built (Supabase Storage) | — | `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` + bucket; `STORAGE_BACKEND=auto`. S3/GCS would be another `BlobStore` |
 | **Managed/scaled Weaviate** | S | One node holds a small index | point `WeaviateStore` at the managed cluster |
 | **Durable job queue** (Redis + RQ/arq) + distributed scheduler lock | M | In-process background jobs are fine at low volume; stale runs are reaped at startup | centralize background dispatch; `runs` tracks state |
 | **Per-account quota metering + billing** (Stripe) | M | Trusted group isn't billed | `users.plan` + `usage_counters` + `resolve_limits` are the source of truth |
