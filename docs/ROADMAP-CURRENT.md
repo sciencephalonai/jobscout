@@ -145,8 +145,8 @@ Design spec: `superpowers/specs/2026-07-16-resume-generation-metrics-dashboards-
 
 ## Round 7 (Auth0 + Supabase hosting) — 2026-07-16
 
-Design spec: `superpowers/specs/2026-07-16-auth0-supabase-hosting-design.md`. Mirrors the Leelaa
-setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unchanged when unset.
+Design spec: `superpowers/specs/2026-07-16-auth0-supabase-hosting-design.md`. Mirrors a prior
+Auth0 + Supabase setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unchanged when unset.
 
 | # | Item | Status |
 |---|------|--------|
@@ -155,7 +155,7 @@ setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unch
 | 3 | **Supabase Storage** (Phase 3): `SupabaseBlobStore` (Storage REST via httpx, service key); `make_blob_store` picks it when configured. Tailor writes + all 4 download routes route through the `BlobStore` seam (`_serve_file`: FileResponse local / streamed bytes remote). 7 tests (httpx mocked) | ✅ done |
 | 4 | Docs: new `docs/auth-and-hosting.md` (setup walkthrough + config matrix + mermaid); configuration/architecture/multi-tenancy updates; `env.example` + `frontend/.env.example` | ✅ done |
 
-> Realization notes vs the raw Leelaa code: (a) Postgres via **direct psycopg SQL**, not
+> Realization notes vs the reference code: (a) Postgres via **direct psycopg SQL**, not
 > supabase-py/PostgREST — JobScout's SQL is already Postgres-portable and its joins/aggregations
 > don't fit PostgREST; (b) the store swaps the *connection*, not the method bodies, so one copy of the
 > SQL stays guarded by the existing tests; (c) **no RLS** — app-level tenancy (`owned_profile`) is

@@ -159,7 +159,7 @@ class Settings(BaseSettings):
     require_auth: bool = False                # 401 without a valid session (gate only)
     # ── Identity (Auth0) + hosting (Supabase) ────────────────────────────────────
     # All blank = today's single local user, zero external services. Mirrors the
-    # Leelaa setup (Auth0 for identity, Supabase for Postgres + Storage). See
+    # usual split (Auth0 for identity, Supabase for Postgres + Storage). See
     # docs/auth-and-hosting.md. Setting AUTH0_DOMAIN wires real login at the
     # api/deps.current_user_id seam; verify tokens against this tenant's JWKS.
     auth0_domain: str = ""                     # e.g. dev-xyz.us.auth0.com
