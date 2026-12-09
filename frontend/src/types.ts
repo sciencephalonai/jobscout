@@ -429,7 +429,10 @@ export interface DiscoveryResult {
 
 export interface Company {
   slug: string
-  ats: 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'workable' | 'rippling' | 'recruitee' | 'smartrecruiters' | 'none'
+  // Mirrors backend models.Company.ats (Pydantic Literal) — keep the two in sync.
+  ats:
+    | 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'workable' | 'rippling' | 'recruitee'
+    | 'smartrecruiters' | 'breezy' | 'teamtailor' | 'personio' | 'trakstar_hire' | 'polymer' | 'none'
   name: string
   careers_url: string | null
   tier: string
