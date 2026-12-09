@@ -362,7 +362,7 @@ def test_profile_fits_empty_without_profiles(client):  # noqa: ANN001
 
 
 def test_get_tailored_returns_the_one_record_or_none(client):  # noqa: ANN001
-    """jobleft-inspired slice: get_tailored is the lookup the tailor endpoint
+    """reference-inspired slice: get_tailored is the lookup the tailor endpoint
     uses to skip re-calling the tailoring LLM when a build for the current
     fingerprint already exists."""
     from jobscout.deep_match import deep_match_fingerprint
@@ -387,7 +387,7 @@ def test_get_tailored_returns_the_one_record_or_none(client):  # noqa: ANN001
 
 
 def test_import_connections_from_linkedin_csv(client):  # noqa: ANN001
-    """jobleft-inspired slice: LinkedIn's real export has preamble "Notes:"
+    """reference-inspired slice: LinkedIn's real export has preamble "Notes:"
     lines before the actual header row -- confirms those are skipped, PII
     columns (URL, Email Address) are read but discarded, and company blanks
     are dropped rather than stored as an empty-company connection."""

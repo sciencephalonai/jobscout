@@ -82,7 +82,7 @@ export interface Profile {
   prefer_cap_exempt: boolean
   min_annual_pay_usd: number | null
   excluded_companies: string[]
-  // jobleft-inspired slice: imported via /api/profiles/{id}/connections/import
+  // reference-inspired slice: imported via /api/profiles/{id}/connections/import
   // (LinkedIn Connections.csv). Not used by scoring — a referral is
   // information for the human, not a ranking input.
   connections: { name: string; company: string; position: string | null; connected_on: string | null }[]

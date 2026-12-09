@@ -327,7 +327,7 @@ export default function ProfilePanel() {
   const [draftBools, setDraftBools] = useState<Record<string, boolean>>({})
   const [draftWork, setDraftWork] = useState<{
     remote: Profile['remote_preference']; seniority: string; yoe: number; capExempt: boolean
-    // jobleft-inspired slice: a pay floor (USD/year). Empty string = no
+    // reference-inspired slice: a pay floor (USD/year). Empty string = no
     // preference (min_annual_pay_usd stays null) — a string, not a number,
     // so the input can be genuinely empty instead of coercing to 0.
     minPay: string

@@ -390,7 +390,7 @@ class ResumeSection(BaseModel):
     content: str
 
 class Connection(BaseModel):
-    """One row from a LinkedIn "Connections.csv" export (jobleft-inspired
+    """One row from a LinkedIn "Connections.csv" export (reference-inspired
     slice — its README: "Import the Connections.csv that LinkedIn lets you
     download. See who you know at each company").
 
@@ -398,7 +398,7 @@ class Connection(BaseModel):
     profile URL and email address, both real PII with no use here (this
     tool only needs company + a name/title to surface "you know someone at
     X" — nothing is ever contacted or messaged by this tool, matching
-    jobleft's own "nothing is sent by the app" privacy stance). Those two
+    the reference project's own "nothing is sent by the app" privacy stance). Those two
     columns are read from the CSV during import and immediately discarded,
     never reaching this model or the database.
     """
@@ -492,13 +492,13 @@ class UserProfile(BaseModel):
     remote_preference: Literal["remote", "hybrid", "onsite", "any"] = "any"
     countries: list[str] = ["us"]            # generic — not hardcoded to the US
     prefer_cap_exempt: bool = False          # sort weight, not a hard filter
-    # jobleft-inspired slice (packages/match/src/score.ts::evaluateDealBreakers,
+    # reference-inspired slice (the reference evaluateDealBreakers,
     # its `minAnnualPayUsd` preference): a pay floor, USD/year. None = no
     # preference (today's default for every existing profile — backward
     # compatible, no migration needed). Read by verdict.py's new pay check;
     # a job whose max pay is stated and below this floor gets a red flag
     # (matches this codebase's flag-not-reject-on-uncertainty philosophy —
-    # jobleft hard-blocks; JobScout doesn't hard-reject on pay because salary
+    # the reference project hard-blocks; JobScout doesn't hard-reject on pay because salary
     # fields are frequently missing/unreliable in scraped postings).
     min_annual_pay_usd: int | None = None
     skills: list[str] = []                   # from resume; powers fit score + keyword-gap
@@ -508,7 +508,7 @@ class UserProfile(BaseModel):
     avoid_role_types: list[str] = []     # e.g. "pure BI/reporting/dashboards work"
     avoid_domains: list[str] = []        # e.g. "healthcare billing systems"                # user-backed domains/topics; soft retrieval signal
     excluded_companies: list[str] = []
-    # jobleft-inspired slice: imported once via CSV upload (see
+    # reference-inspired slice: imported once via CSV upload (see
     # /api/profiles/{id}/connections/import), read by connections_at_company()
     # in verdict.py. Not wired into scoring — a referral is a "go message this
     # person" signal for the human, not a ranking input a deterministic scorer

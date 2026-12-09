@@ -124,7 +124,7 @@ def test_new_umbrella_implications_and_aliases():
 
 
 def test_skill_coverage_with_related_gives_half_credit_for_adjacent_skills():
-    """jobleft-inspired slice: pytorch profile against a tensorflow-only JD
+    """reference-inspired slice: pytorch profile against a tensorflow-only JD
     requirement should be a RELATED half-credit, not a full gap (skills_overlap's
     binary result) and not a full match (that would erase real evidence a
     candidate should still see)."""

@@ -250,8 +250,8 @@ def _fallback(reason: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Narrative audit (jobleft-inspired slice — packages/match/src/narrative.ts's
-# checkNarrative). NOT called from compute_deep_match yet: additive, isolated,
+# Narrative audit (reference-inspired slice — the reference narrative
+# check). NOT called from compute_deep_match yet: additive, isolated,
 # validated standalone first before any caller wires it in.
 # ---------------------------------------------------------------------------
 
@@ -277,7 +277,7 @@ def check_deep_match_narrative(result: dict[str, Any]) -> list[str]:
     fields — ``verdict``/``score``. Returns a list of plain-English issue
     descriptions (empty = clean).
 
-    jobleft's checkNarrative runs this same class of check on its own
+    the reference project's checkNarrative runs this same class of check on its own
     AI-written narrative text, against its own deterministic score. The
     principle: an LLM's free text can drift from or contradict the
     structured data it's supposed to describe, and nothing catches that
@@ -285,10 +285,10 @@ def check_deep_match_narrative(result: dict[str, Any]) -> list[str]:
     something — a cheap, deterministic, no-second-LLM-call regex pass, run
     once per result, not per job at ingest scale.
 
-    Deliberately narrower than jobleft's version: no ``gaps``-presented-as-
+    Deliberately narrower than the reference project's version: no ``gaps``-presented-as-
     strengths check (this schema's ``summary`` is one short sentence, not a
     multi-sentence narrative describing each skill by name the way
-    jobleft's does — there's no per-skill claim to cross-check here), and no
+    the reference project's does — there's no per-skill claim to cross-check here), and no
     cache-key concept (this module already has its own (job_id, profile_id)
     cache upstream of this function).
     """

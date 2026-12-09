@@ -1910,7 +1910,7 @@ async def import_applied_jobs(
 async def import_connections(
     profile_id: str, request: Request, file: UploadFile = File(...)
 ) -> dict[str, Any]:
-    """Import LinkedIn's "Connections.csv" export (jobleft-inspired slice —
+    """Import LinkedIn's "Connections.csv" export (reference-inspired slice —
     its README: "Import the Connections.csv that LinkedIn lets you
     download. See who you know at each company").
 
@@ -2165,7 +2165,7 @@ async def tailor_profile_resume(
     if should_skip and not force:
         return {"built": False, "gate": gate}
 
-    # jobleft-inspired slice: skip the tailoring LLM call entirely when an
+    # reference-inspired slice: skip the tailoring LLM call entirely when an
     # up-to-date build already exists for this exact (profile, resume, job)
     # fingerprint — same cache-key idea as compute_deep_match's fingerprint
     # cache above, which this endpoint already benefits from for its

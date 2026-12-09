@@ -125,13 +125,13 @@ _IMPLIED_BY: dict[str, frozenset[str]] = {
     }),
 }
 
-# Slice (jobleft-inspired, additive, NOT wired into verdict.py's live
+# Slice (reference-inspired, additive, NOT wired into verdict.py's live
 # _skill_score yet — see skill_coverage_with_related() below): adjacent-but-
 # distinct skill PAIRS that partially demonstrate each other, symmetric (unlike
 # _IMPLIED_BY's umbrella-term asymmetry — "pytorch" and "tensorflow" are peers,
 # neither implies the other, but knowing one is real partial evidence for the
-# other on a JD that asks for it). Half credit, not full: reusing jobleft's
-# score.ts::scoreSkills state machine ("related" -> cfg.skills.related, its own
+# other on a JD that asks for it). Half credit, not full: reusing the reference project's
+# scoreSkills state machine ("related" -> cfg.skills.related, its own
 # default is 0.5) rather than counting it as a full match, which would erase
 # the real gap a candidate should still know about.
 _RELATED_SKILLS: dict[str, frozenset[str]] = {
@@ -238,15 +238,15 @@ def skills_overlap(
 def skill_coverage_with_related(
     job_skills: list[str], profile_skills: list[str]
 ) -> tuple[float, list[str], list[str], list[tuple[str, str]]]:
-    """Fractional coverage variant of :func:`skills_overlap` (jobleft-inspired
+    """Fractional coverage variant of :func:`skills_overlap` (reference-inspired
     slice — NOT called from verdict.py's live ``_skill_score`` yet; that
     still uses the binary ``skills_overlap`` above unchanged).
 
     ``skills_overlap`` is binary: a job skill is either fully matched or a
     full gap, with no middle state — a profile with pytorch but not
     tensorflow gets a full gap on "tensorflow" even though pytorch is real,
-    directly-relevant evidence. jobleft's scorer (packages/match/src/score.ts
-    ``scoreSkills``) has a third state for exactly this: a RELATED skill
+    directly-relevant evidence. The reference project's scorer
+    (``scoreSkills``) has a third state for exactly this: a RELATED skill
     (``_RELATED_SKILLS`` above) counts as half credit rather than zero,
     same as its own default (``cfg.skills.related`` there).
 
@@ -254,7 +254,7 @@ def skill_coverage_with_related(
     ``sum(credit) / len(job_skills)`` (1.0 per exact/implied match, 0.5 per
     related match, 0 per gap) and ``related`` is
     ``[(job_skill, profile_skill_that_partially_covers_it), ...]`` so a
-    caller can show its work the way jobleft's reasons list does, instead of
+    caller can show its work the way the reference project's reasons list does, instead of
     a bare coverage number with no explanation.
     """
     prof_canon = [canonicalize(s) for s in profile_skills if s and canonicalize(s)]

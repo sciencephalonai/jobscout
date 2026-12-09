@@ -631,7 +631,7 @@ export function useUploadResume() {
   })
 }
 
-/** jobleft-inspired slice: import a LinkedIn "Connections.csv" export.
+/** reference-inspired slice: import a LinkedIn "Connections.csv" export.
  * Replaces the profile's whole connections list (a re-import is the
  * expected way to refresh it, not an append) — mirrors the resume-upload
  * multipart pattern above exactly. */

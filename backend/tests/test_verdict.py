@@ -822,11 +822,11 @@ def test_defense_prime_rejected_even_with_keyword_free_description() -> None:
         assert verdict.verdict == "reject", company
 
 
-# ── Pay floor (jobleft-inspired slice) ──────────────────────────────────────
+# ── Pay floor (reference-inspired slice) ──────────────────────────────────────
 
 def test_below_pay_floor_is_flagged_not_rejected() -> None:
     """Flag, not hard-reject — matches this codebase's uncertainty philosophy,
-    unlike jobleft's hard block (see verdict.py's comment on the check)."""
+    unlike the reference project's hard block (see verdict.py's comment on the check)."""
     v = score(
         _job(salary_max=80_000, salary_currency="USD"),
         _profile(min_annual_pay_usd=120_000),
@@ -868,7 +868,7 @@ def test_no_pay_preference_never_flags() -> None:
     assert not any("pay tops out" in r.lower() for r in v.red_flags)
 
 
-# ── Total experience months (jobleft-inspired, additive, not yet wired) ─────
+# ── Total experience months (reference-inspired, additive, not yet wired) ─────
 
 def test_total_experience_months_sums_multiple_roles() -> None:
     from jobscout.models import ExperienceEntry, StructuredResume

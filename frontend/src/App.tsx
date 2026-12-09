@@ -136,7 +136,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     profile_id: activeProfileId ?? undefined,
   }
   const { data, isLoading, isFetching, isError, error } = useJobs(effectiveFilters, {
-    // Slice fix (jobleft-review round): don't fire until profile resolution
+    // Slice fix (reference-review round): don't fire until profile resolution
     // has actually settled. On a first-ever visit activeProfileId briefly
     // reads null before GET /api/profiles resolves — that's indistinguishable
     // from a real "no profile" without profileResolved, so the old

@@ -159,7 +159,7 @@ def test_prompt_renders_profile_avoid_lists(monkeypatch):
     assert "trade lifecycle" not in text
 
 
-# ── Narrative audit (jobleft-inspired, additive, not yet called) ───────────
+# ── Narrative audit (reference-inspired, additive, not yet called) ───────────
 
 def test_check_narrative_flags_strong_claim_on_skip_verdict() -> None:
     result = {"verdict": "skip", "score": 20, "summary": "This is a great fit for the candidate."}

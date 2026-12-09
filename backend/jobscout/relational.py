@@ -875,7 +875,7 @@ class DuckDBRelationalStore:
 
     def get_tailored(self, profile_id: str, job_id: str) -> TailoredResumeRecord | None:
         """Return the one tailored-resume record for this (profile, job) pair,
-        or None. jobleft-inspired slice: lets a caller short-circuit re-calling
+        or None. reference-inspired slice: lets a caller short-circuit re-calling
         the tailoring LLM when a build for this exact fingerprint already
         exists — mirrors get_deep_match's fingerprint-cache pattern below,
         which the tailor endpoint already had for its deep-match sub-call but

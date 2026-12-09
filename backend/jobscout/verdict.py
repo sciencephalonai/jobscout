@@ -288,7 +288,7 @@ def total_experience_months(profile: UserProfile) -> int | None:
     resume, or ``None`` if there's no structured work history to compute
     from (a resume the parser couldn't structure, or none uploaded).
 
-    jobleft-inspired slice (score.ts's ``relevantWork``/``pf.totalMonths``):
+    reference-inspired slice (the reference ``relevantWork``/``pf.totalMonths``):
     this data has been sitting on every profile via
     ``structured_resume.experience[].start_date``/``end_date`` since that
     model existed, but nothing in the scoring layer ever reads it — YoE
@@ -334,7 +334,7 @@ def connections_at_company(profile: UserProfile, company: str | None) -> list[Co
     """Return the profile's imported LinkedIn connections who work at
     *company* (loose name match — see :func:`_company_key`).
 
-    jobleft-inspired slice (README: "See who you know at each company, who
+    reference-inspired slice (README: "See who you know at each company, who
     to message first and why"). Deliberately NOT wired into score()/verdict
     scoring: a referral is information for the human to act on ("go message
     this person"), not a ranking signal a deterministic scorer should
@@ -476,7 +476,7 @@ def _skill_score(job: Job, profile: UserProfile) -> tuple[float, list[str], list
     damped toward neutral so a single lucky match can't fake a perfect score.
 
     Swapped from the binary skills_overlap() to skill_coverage_with_related()
-    (jobleft-inspired slice, validated standalone first — see skills.py) after
+    (reference-inspired slice, validated standalone first — see skills.py) after
     live-verifying it produces the same result on every case skills_overlap did
     (an exact/implied match still scores 1.0, a total gap still scores 0) and
     additionally gives half credit for a REAL adjacent skill (pytorch on a
@@ -822,10 +822,10 @@ def score(job: Job, profile: UserProfile, semantic: float | None = None) -> Verd
             red_flags.append("Sponsorship not stated - verify before applying")
             force_flag = True
     if profile.min_annual_pay_usd and profile.min_annual_pay_usd > 0:
-        # jobleft-inspired slice (score.ts::evaluateDealBreakers's pay check).
+        # reference-inspired slice (the reference evaluateDealBreakers pay check).
         # Flag, not hard-reject — this codebase's convention is to flag on
         # uncertainty rather than block, and scraped salary fields are
-        # frequently missing/wrong; jobleft can afford a hard block because
+        # frequently missing/wrong; the reference project can afford a hard block because
         # its postings are read straight from the employer's own board.
         # Only fires when we actually have a number to compare — silence
         # (job.salary_max is None) says nothing about whether the job clears
