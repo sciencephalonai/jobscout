@@ -56,3 +56,6 @@ Icon?
 /agent-os/
 /.scratch/
 /DECISIONS.md
+
+# PR body is kept outside the repo (maintainer-local), not tracked.
+PR_DESCRIPTION.md
