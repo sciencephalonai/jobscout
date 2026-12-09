@@ -423,9 +423,8 @@ def _identity_keys_in_sources_text(
         elif bm := _BLOCK_TOKEN_RE.match(stripped):
             if current_ats != "workday":
                 keys.add(source_identity_key(current_ats, bm.group(1)))
-        elif pm := _PLAIN_SCALAR_RE.match(stripped):
-            if current_ats != "workday":
-                keys.add(source_identity_key(current_ats, pm.group(1)))
+        elif (pm := _PLAIN_SCALAR_RE.match(stripped)) and current_ats != "workday":
+            keys.add(source_identity_key(current_ats, pm.group(1)))
     return keys
 
 
