@@ -1,4 +1,4 @@
-# PR: Personalized job-search engine — For You feed, structured profiles, multi-tenant-ready core & operator console
+# PR: Auth0 + Supabase hosting, Postgres store, LaTeX resume engine & metrics dashboards (on top of the For You feed / multi-tenant core)
 
 > Summary of everything since the fork point.
 
