@@ -731,8 +731,8 @@ def test_refresh_revives_relisted_job_past_budget(monkeypatch):
     store = _ReviveStore()
     try:
         ing._refresh_watchlist(store, rel, 1, ["data"])  # budget=1
-        revived = [u for u in store.updates if u[1].get("is_active") is True]
-        assert revived, "the past-budget re-listed job must be revived to is_active=True"
+        revived = [u[0] for u in store.updates if u[1].get("is_active") is True]
+        assert revived == [store.relisted_id], "exactly the past-budget re-listed job must be revived"
     finally:
         rel.close()
 

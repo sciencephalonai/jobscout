@@ -98,7 +98,11 @@ def test_check_api_docs_flags_a_stale_path(tmp_path, monkeypatch):
     assert mod.main() == 1
 
 
-def test_check_api_docs_sees_included_router_paths():
+def test_check_api_docs_accepts_included_router_paths(tmp_path, monkeypatch):
     """Newer FastAPI wraps include_router() routers as one path-less entry in
-    app.routes; the gate must still see /api/admin/* (mounted via a router)."""
-    assert "/api/admin/users" in _load_check_api_docs()._live_paths()
+    app.routes; a doc naming a router-mounted route (/api/admin/*) must pass."""
+    mod = _load_check_api_docs()
+    fake = tmp_path / "notes.md"
+    fake.write_text("See `/api/admin/users` and `/api/admin/users/{user_id}/usage`.\n")
+    monkeypatch.setattr(mod, "DOCS", [fake])
+    assert mod.main() == 0
