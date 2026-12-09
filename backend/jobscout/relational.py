@@ -136,7 +136,7 @@ def _synchronized_methods(cls: type[_T]) -> type[_T]:
     """
     for name, attr in list(vars(cls).items()):
         if callable(attr) and not name.startswith("_"):
-            @functools.wraps(attr)  # type: ignore[arg-type]
+            @functools.wraps(attr)
             def wrapper(self: Any, *args: Any, __fn: Any = attr, **kwargs: Any) -> Any:
                 """Serialize the wrapped method on the store's re-entrant lock."""
                 with self._lock:
