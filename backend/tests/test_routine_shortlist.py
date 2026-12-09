@@ -243,6 +243,44 @@ def test_tailor_preflight_gate_blocks_and_force_overrides(client, monkeypatch) -
     r = client.post(f"/api/profiles/{profile_id}/tailor/job-1", json={"force": True})
     assert r.status_code == 200
     assert r.json()["built"] is True
+    assert r.json()["metrics"] is None  # not {} — the UI renders a dashboard on any truthy value
+    assert built["n"] == 1
+
+
+def test_tailor_cache_hit_returns_null_metrics_without_rebuilding(client, monkeypatch) -> None:  # noqa: ANN001
+    """A repeat tailor for an unchanged profile+job is served from the stored record;
+    a build without metrics (node engine) must come back as null, never {}."""
+    from types import SimpleNamespace
+
+    profile_id = client.post(
+        "/api/profiles", json={"label": "candidate", "target_titles": ["data engineer"]},
+    ).json()["id"]
+    job = _job(1)
+    monkeypatch.setattr(main.WeaviateStore, "get_by_id", lambda self, jid: job, raising=False)
+    monkeypatch.setattr(
+        main, "score_verdict",
+        lambda j, p, **kw: Verdict(job_id=j.job_id, verdict="flag", score=0.7,
+                                   red_flags=[], recommendable=True),
+    )
+    monkeypatch.setattr(
+        main, "compute_deep_match",
+        lambda j, p, store=None: {"verdict": "apply", "score": 80, "gaps": [], "summary": "ok"},
+    )
+    built = {"n": 0}
+
+    def _fake_build(j, p):  # noqa: ANN001
+        built["n"] += 1
+        return SimpleNamespace(filename="x.docx", notes=[], warnings=[],
+                               provider="deepseek", model="m",
+                               engine="node", pdf_path=None, metrics=None)
+
+    monkeypatch.setattr(main, "build_tailored_resume", _fake_build)
+
+    first = client.post(f"/api/profiles/{profile_id}/tailor/job-1", json={}).json()
+    second = client.post(f"/api/profiles/{profile_id}/tailor/job-1", json={}).json()
+    assert first["built"] is True and first["metrics"] is None
+    assert second["cached"] is True and second["metrics"] is None
+    assert second["engine"] == "node" and second["pdf_download_url"] is None
     assert built["n"] == 1
 
 

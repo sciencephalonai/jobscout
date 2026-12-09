@@ -309,7 +309,7 @@ export interface TailoredResumeResponse {
   engine?: 'latex' | 'node'
   download_url?: string
   pdf_download_url?: string | null
-  metrics?: ResumeMetrics
+  metrics?: ResumeMetrics | null
 }
 
 // ── AI-reduction ("humanization") metrics ─────────────────────────────────────

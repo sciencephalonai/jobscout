@@ -2186,7 +2186,7 @@ async def tailor_profile_resume(
             "filename": cached.filename,
             "cached": True,
             "engine": cached.engine,
-            "metrics": json.loads(cached.metrics_json) if cached.metrics_json else {},
+            "metrics": json.loads(cached.metrics_json) if cached.metrics_json else None,
             "download_url": f"/api/profiles/{profile_id}/tailored/{job_id}",
             "pdf_download_url": (
                 f"/api/profiles/{profile_id}/tailored/{job_id}/pdf" if cached.pdf_filename else None
@@ -2227,7 +2227,8 @@ async def tailor_profile_resume(
         "provider": result.provider,
         "model": result.model,
         "engine": result.engine,
-        "metrics": metrics,
+        # None, not {}: the UI renders the dashboard on any truthy value.
+        "metrics": metrics or None,
         "download_url": f"/api/profiles/{profile_id}/tailored/{job_id}",
         "pdf_download_url": f"/api/profiles/{profile_id}/tailored/{job_id}/pdf" if has_pdf else None,
     }
