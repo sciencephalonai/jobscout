@@ -9,7 +9,10 @@ automatically on the next boot.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
+
+import yaml
 
 from jobscout.models import Company
 from jobscout.relational import RelationalStore
@@ -20,22 +23,62 @@ CAP_EXEMPT_TYPES = {"university", "hospital", "nonprofit", "government"}
 # Slug-based ATS that are (a) refreshable by "Get companies" (_REFRESH_ADAPTER)
 # and (b) valid Company.ats values. Workable uses ``accounts``; others ``companies``.
 _SLUG_ATS = ("greenhouse", "lever", "ashby", "workable")
+# Every slug/token ATS the registry can round-trip back into a source-config
+# entry (superset of _SLUG_ATS — Workday is excluded, it needs {tenant,region,site}).
 _ALL_SLUG_ATS = (
     "greenhouse", "lever", "ashby", "workable", "rippling", "recruitee",
-    "smartrecruiters",
+    "smartrecruiters", "breezy", "teamtailor", "personio", "trakstar_hire",
+    "polymer",
 )
+# _SLUG_ATS is meant to be a strict subset of _ALL_SLUG_ATS. These two used to
+# be one name that a merge duplicated with different values; keep them honest.
+assert set(_SLUG_ATS) <= set(_ALL_SLUG_ATS)
 
 
-def _careers_url(ats: str, token: str) -> str:
-    return {
-        "greenhouse": f"https://job-boards.greenhouse.io/{token}",
-        "lever": f"https://jobs.lever.co/{token}",
-        "ashby": f"https://jobs.ashbyhq.com/{token}",
-        "workable": f"https://apply.workable.com/{token}",
-        "rippling": f"https://ats.rippling.com/{token}/jobs",
-        "recruitee": f"https://{token}.recruitee.com/",
-        "smartrecruiters": f"https://jobs.smartrecruiters.com/{token}",
-    }[ats]
+def careers_url_for(
+    ats: str, slug: str, region: str | None = None, site: str | None = None,
+) -> str | None:
+    """Human-facing careers-page URL for an ATS/slug — the single source for
+    both the registry projection and the ``POST /api/companies`` Action column
+    (`api/main.py` imports this; do not re-implement it there).
+
+    Round 8 S2: this used to be two independently-hand-maintained functions
+    (here, 2-arg, dict-lookup; and one in `api/main.py`, 4-arg, if-chain) that
+    had DRIFTED — the other copy's smartrecruiters URL used a subdomain
+    (``careers.``) that isn't the adapter's real public URL (adapters/
+    smartrecruiters.py's ``_PUBLIC_URL`` uses ``jobs.``), and it was missing
+    ``workable`` entirely. This version is the union, verified against each
+    adapter's own base URL. ``region``/``site`` only matter for Workday (every
+    other ATS ignores them); returns ``None`` for an ATS with no public-board
+    URL pattern (bespoke / Oracle / direct-apply-only).
+    """
+    if ats == "greenhouse":
+        return f"https://job-boards.greenhouse.io/{slug}"
+    if ats == "lever":
+        return f"https://jobs.lever.co/{slug}"
+    if ats == "ashby":
+        return f"https://jobs.ashbyhq.com/{slug}"
+    if ats == "workable":
+        return f"https://apply.workable.com/{slug}"
+    if ats == "rippling":
+        return f"https://ats.rippling.com/{slug}/jobs"
+    if ats == "recruitee":
+        return f"https://{slug}.recruitee.com"
+    if ats == "smartrecruiters":
+        return f"https://jobs.smartrecruiters.com/{slug}"
+    if ats == "breezy":
+        return f"https://{slug}.breezy.hr"
+    if ats == "teamtailor":
+        return f"https://{slug}.teamtailor.com"
+    if ats == "personio":
+        return f"https://{slug}.jobs.personio.de"
+    if ats == "trakstar_hire":
+        return f"https://{slug}.hire.trakstar.com"
+    if ats == "polymer":
+        return f"https://jobs.polymer.co/{slug}"
+    if ats == "workday":
+        return f"https://{slug}.{region or 'wd1'}.myworkdayjobs.com/{site or 'External'}"
+    return None
 
 
 def _cap_exempt_hint(employer_type: str) -> str:
@@ -132,7 +175,11 @@ def register_configured_companies(
                 ats=cast(Any, ats),
                 slug=token,
                 name=name or token,
-                careers_url=str(careers_url or _careers_url(ats, token)),
+                # str(...) only when set — careers_url_for() can genuinely
+                # return None for a future ATS outside _ALL_SLUG_ATS, and
+                # Company.careers_url accepts that; str(None) would wrongly
+                # store the literal text "None".
+                careers_url=str(careers_url) if careers_url else careers_url_for(ats, token),
                 employer_type=employer_type,
                 size_bucket=str(size_bucket) if size_bucket else None,
                 known_h1b_sponsor=is_known_h1b_sponsor(name or token),
@@ -157,7 +204,7 @@ def register_configured_companies(
             ats="workday",
             slug=token,
             name=name,
-            careers_url=f"https://{token}.{region}.myworkdayjobs.com/{site}",
+            careers_url=careers_url_for("workday", token, region, site),
             employer_type=employer_type,
             known_h1b_sponsor=is_known_h1b_sponsor(name),
             cap_exempt_hint=_cap_exempt_hint(employer_type),
@@ -187,3 +234,88 @@ def register_configured_companies(
         seen.add((company.ats, company.slug))
 
     return len(seen)
+
+
+def _existing_source_keys(cfg: dict[str, Any]) -> set[tuple[str, Any]]:
+    """Every (ats, dedup-key) already known to sources.yaml + sources.discovered.yaml."""
+    keys: set[tuple[str, Any]] = set()
+    for ats, block in (cfg.get("sources") or {}).items():
+        if not isinstance(block, dict):
+            continue
+        for field in ("companies", "accounts"):
+            for entry in block.get(field) or []:
+                token = entry.get("token")
+                if token:
+                    keys.add((ats, token.lower()))
+        for tenant in block.get("tenants") or []:
+            t = tenant.get("tenant")
+            if t:
+                keys.add(("workday", t.lower()))
+    return keys
+
+
+def export_registry_to_discovered(
+    relational: RelationalStore, cfg: dict[str, Any], discovered_path: str | Path = "sources.discovered.yaml",
+) -> dict[str, Any]:
+    """Write every company in the DuckDB registry that isn't yet in source
+    control (sources.yaml or sources.discovered.yaml) into
+    sources.discovered.yaml. The reverse direction of
+    register_configured_companies — captures whatever discover_companies /
+    manual-add / paste-a-link has grown since the last export, so a
+    Weaviate/DuckDB wipe or a fresh clone never silently drops them.
+
+    Idempotent: dedups against BOTH files, so re-running only ever appends
+    what's genuinely missing. Returns {"count": N, "added": [...]} for the
+    caller to report.
+    """
+    known = _existing_source_keys(cfg)
+    path = Path(discovered_path)
+
+    new_slug_like: dict[str, list[dict]] = {}
+    new_workday: list[dict] = []
+    added: list[str] = []
+    for c in relational.list_companies():
+        if c.ats == "workday":
+            key = ("workday", c.slug.lower())
+            if key in known:
+                continue
+            new_workday.append({
+                "tenant": c.slug, "region": c.region or "wd1",
+                "site": c.site or "External", "type": c.employer_type,
+                "name": c.name,
+            })
+            added.append(f"{c.ats}/{c.slug}")
+        elif c.ats in _ALL_SLUG_ATS:
+            key = (c.ats, c.slug.lower())
+            if key in known:
+                continue
+            new_slug_like.setdefault(c.ats, []).append({
+                "token": c.slug, "type": c.employer_type,
+            })
+            added.append(f"{c.ats}/{c.slug}")
+
+    total = len(new_workday) + sum(len(v) for v in new_slug_like.values())
+    if total == 0:
+        return {"count": 0, "added": []}
+
+    discovered: dict[str, Any] = {}
+    if path.exists():
+        discovered = yaml.safe_load(path.read_text()) or {}
+    sources = discovered.setdefault("sources", {})
+
+    field_by_ats = {"workable": "accounts"}
+    for ats, entries in new_slug_like.items():
+        field = field_by_ats.get(ats, "companies")
+        block = sources.setdefault(ats, {})
+        block.setdefault(field, []).extend(entries)
+    if new_workday:
+        sources.setdefault("workday", {}).setdefault("tenants", []).extend(new_workday)
+
+    header = (
+        "# AUTO-GENERATED (workday tenants by scripts/probe_workday.py; other ATS by\n"
+        "# discover_companies.py, the Companies tab's \"Save to seed\" button, and\n"
+        "# scripts/export_registry_to_discovered.py). Merged into sources.yaml at load.\n"
+        "# Safe to regenerate.\n"
+    )
+    path.write_text(header + yaml.dump(discovered, sort_keys=False, allow_unicode=True))
+    return {"count": total, "added": added}

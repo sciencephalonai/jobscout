@@ -27,6 +27,16 @@ class EmbeddingQuotaError(RuntimeError):
     silently."""
 
 
+class EmbeddingDimensionError(RuntimeError):
+    """Raised when the provider returns vectors of a width other than
+    :data:`EMBED_DIM`.
+
+    Distinct from a per-job data failure: it means the model/SDK/config contract
+    with the (dimension-locked) vector index broke, so the ingest layer must
+    STOP the run and surface it — not fall back to per-job embedding and blame
+    individual job descriptions."""
+
+
 def _is_quota_error(exc: Exception) -> bool:
     """True if *exc* looks like a 429 / quota / rate-limit from the embed API."""
     name = type(exc).__name__.lower()
@@ -104,6 +114,22 @@ def _get_client() -> genai.Client:
 _TASK_DOCUMENT = "RETRIEVAL_DOCUMENT"
 _TASK_QUERY = "RETRIEVAL_QUERY"
 
+# Output width of the configured model (``gemini-embedding-001`` default = 3072;
+# the model also supports 128–3072 via ``output_dimensionality``, which we do
+# NOT set). The Weaviate ``Job`` collection is ``Vectorizer.none()`` and takes
+# its dimension from the FIRST vector written, so every vector produced here —
+# document writes AND query vectors, which must match to compare — has to be
+# this exact width. ``_embed_batch`` enforces it and raises
+# :class:`EmbeddingDimensionError` on a mismatch (an SDK default flip, a config
+# edit adding ``output_dimensionality``, Google shipping a different-width
+# model). Changing this constant means dropping + rebuilding the collection.
+#
+# NOT covered: a *same-width* model swap (a different 3072-dim vector space).
+# The length check passes, writes succeed, and similarity quietly degrades.
+# Guarding that would need a stored model/space fingerprint — out of scope; a
+# deliberate model change is a manual reindex regardless.
+EMBED_DIM = 3072
+
 
 def _embed(text: str, task_type: str) -> list[float]:
     """Embed *text* for the given Gemini ``task_type`` and return the vector.
@@ -112,11 +138,25 @@ def _embed(text: str, task_type: str) -> list[float]:
     :class:`EmbeddingQuotaError` and sets the app-level quota flag; any success
     clears it.
     """
+    return _embed_batch([text], task_type)[0]
+
+
+def _embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
+    """Embed multiple texts in one Gemini call and return one vector per text.
+
+    ``embed_content`` accepts a list for ``contents`` natively — batching N
+    jobs into one call trades N sequential network round-trips (the dominant
+    per-job latency during a large ingest) for one, same quota cost either
+    way (each embedded text still counts as one embed against the daily
+    limit). Order of returned vectors matches the input order.
+    """
+    if not texts:
+        return []
     client = _get_client()
     try:
         result = client.models.embed_content(
             model=settings.embed_model,
-            contents=text,
+            contents=texts,
             config=types.EmbedContentConfig(task_type=task_type),
         )
     except Exception as exc:
@@ -128,10 +168,24 @@ def _embed(text: str, task_type: str) -> list[float]:
         raise
     _mark_quota(False)  # a success means the quota has room again
     embeddings = result.embeddings
-    values = embeddings[0].values if embeddings else None
-    if not values:
-        raise RuntimeError("Gemini embedding response contained no vector.")
-    return list(values)
+    if not embeddings or len(embeddings) != len(texts):
+        raise RuntimeError(
+            f"Gemini embedding response returned {len(embeddings) if embeddings else 0} "
+            f"vectors for {len(texts)} inputs."
+        )
+    vectors = [list(e.values) if e.values else [] for e in embeddings]
+    # An empty (len 0) vector is just the width check's zero case — let it raise
+    # EmbeddingDimensionError too, so ingestion routes it to the stop-the-run
+    # handler instead of the per-job "bad description" fallback.
+    bad = next((len(v) for v in vectors if len(v) != EMBED_DIM), None)
+    if bad is not None:
+        raise EmbeddingDimensionError(
+            f"Gemini returned a {bad}-dim vector, expected {EMBED_DIM} "
+            f"(model={settings.embed_model!r}). The Weaviate 'Job' collection is "
+            f"locked to {EMBED_DIM} (first-write dimension pinning); recovering "
+            f"means dropping it and re-ingesting at the new width."
+        )
+    return vectors
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +225,25 @@ def embed_job(
         Dense float vector.
     """
     return embed_text(_build_embed_text(title, company, skills, description))
+
+
+def embed_jobs_batch(
+    jobs: list[tuple[str, str | None, list[str], str | None]],
+) -> list[list[float]]:
+    """Batch variant of :func:`embed_job`.
+
+    Args:
+        jobs: list of (title, company, skills, description) tuples, in the
+            same field order as ``embed_job``'s arguments.
+
+    Returns:
+        One vector per input, same order. A quota error aborts the whole
+        batch (matches ``embed_job``'s per-call behavior — callers already
+        handle ``EmbeddingQuotaError`` to stop an ingest run cleanly).
+    """
+    texts = [_build_embed_text(title, company, skills, description)
+             for title, company, skills, description in jobs]
+    return _embed_batch(texts, _TASK_DOCUMENT)
 
 
 @lru_cache(maxsize=512)

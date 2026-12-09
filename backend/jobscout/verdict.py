@@ -20,13 +20,16 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Literal
 
+import dateparser
+
 from jobscout.eligibility import detect_defense_domain, extract_work_authorization_evidence
-from jobscout.models import Job, UserProfile, Verdict
+from jobscout.models import Connection, Job, UserProfile, Verdict
 from jobscout.normalize import is_us_job
-from jobscout.skills import profile_skills_mentioned_in_text, skills_overlap
+from jobscout.skills import profile_skills_mentioned_in_text, skill_coverage_with_related
 
 # Seniority ordering — lower index is more junior. Used for proximity scoring
 # and the seniority ceiling.
@@ -255,6 +258,97 @@ def _profile_degree_rank(resume_text: str | None) -> int | None:
     return max(ranks) if ranks else None
 
 
+def _parse_resume_date(raw: str | None, *, is_end: bool) -> datetime | None:
+    """Parse a freeform resume date string ("May 2024", "August 2024") via
+    ``dateparser`` — the same library/settings ``normalize.parse_posted_date``
+    already uses for job-posted dates, applied here to resume dates instead
+    (a distinct domain: no "posted X ago" relative phrasing to strip, so this
+    is its own small helper rather than a reuse of that function).
+
+    ``PREFER_DAY_OF_MONTH`` differs by which end of a range this is: a start
+    date without a day ("May 2024") should count from day 1 so the role's
+    full month is credited; an end date should count through the LAST day of
+    that month, so a role that ran through "June 2026" isn't shorted by
+    almost a full month relative to one dated "June 30, 2026"."""
+    if not raw or not raw.strip():
+        return None
+    parsed = dateparser.parse(
+        raw.strip(),
+        settings={
+            "RETURN_AS_TIMEZONE_AWARE": True,
+            "TO_TIMEZONE": "UTC",
+            "PREFER_DAY_OF_MONTH": "last" if is_end else "first",
+        },
+    )
+    return parsed.astimezone(UTC) if parsed else None
+
+
+def total_experience_months(profile: UserProfile) -> int | None:
+    """Sum of months across every dated role in the profile's structured
+    resume, or ``None`` if there's no structured work history to compute
+    from (a resume the parser couldn't structure, or none uploaded).
+
+    jobleft-inspired slice (score.ts's ``relevantWork``/``pf.totalMonths``):
+    this data has been sitting on every profile via
+    ``structured_resume.experience[].start_date``/``end_date`` since that
+    model existed, but nothing in the scoring layer ever reads it — YoE
+    gating currently relies entirely on the profile's manually-set
+    ``yoe_max`` ceiling and the job's own stated requirement, never on the
+    candidate's own actual computed experience. NOT called from score() yet
+    — this is the bounded, validate-standalone-first piece of a larger gap
+    (full level/step-down scoring, deferred — see the commit message this
+    landed in for why). Overlapping roles are NOT de-duplicated (summed as
+    given); a resume with concurrent roles would double-count, which this
+    function does not try to detect.
+    """
+    if profile.structured_resume is None or not profile.structured_resume.experience:
+        return None
+    total_days = 0
+    any_dated = False
+    now = datetime.now(UTC)
+    for role in profile.structured_resume.experience:
+        start = _parse_resume_date(role.start_date, is_end=False)
+        if start is None:
+            continue
+        end = now if role.current else _parse_resume_date(role.end_date, is_end=True)
+        if end is None or end < start:
+            continue
+        any_dated = True
+        total_days += (end - start).days
+    return round(total_days / 30.44) if any_dated else None  # 30.44 = average month length
+
+
+_LEGAL_SUFFIX_RE = re.compile(r"\b(inc|llc|llp|ltd|corp|corporation|company|co)\b\.?", re.I)
+
+
+def _company_key(name: str) -> str:
+    """Loose company-name key for the referral cross-reference below — same
+    idea as scripts/sync_h1b_sponsors.py's normalize(), reused here rather
+    than imported (that script's normalize() lives in scripts/, outside the
+    importable jobscout package) so "Google" and "Google LLC" key the same."""
+    cleaned = _LEGAL_SUFFIX_RE.sub("", _norm(name))
+    return re.sub(r"[.,]", "", cleaned).strip()
+
+
+def connections_at_company(profile: UserProfile, company: str | None) -> list[Connection]:
+    """Return the profile's imported LinkedIn connections who work at
+    *company* (loose name match — see :func:`_company_key`).
+
+    jobleft-inspired slice (README: "See who you know at each company, who
+    to message first and why"). Deliberately NOT wired into score()/verdict
+    scoring: a referral is information for the human to act on ("go message
+    this person"), not a ranking signal a deterministic scorer should
+    silently weight into a job's fit score. A caller (e.g. a future API
+    endpoint or UI panel) calls this directly per job when it wants to show
+    "you know N people here.\""""
+    if not company or not profile.connections:
+        return []
+    key = _company_key(company)
+    if not key:
+        return []
+    return [c for c in profile.connections if _company_key(c.company) == key]
+
+
 def _description_yoe_min(description: str | None, resume_text: str | None) -> int | None:
     """Best-effort minimum YoE from explicit requirement language.
 
@@ -380,6 +474,16 @@ def _skill_score(job: Job, profile: UserProfile) -> tuple[float, list[str], list
     skill inventory. Truthfulness rule preserved: a skill is matched only if the
     resume genuinely supports it; the rest are gaps. Tiny job-skill lists (<3) are
     damped toward neutral so a single lucky match can't fake a perfect score.
+
+    Swapped from the binary skills_overlap() to skill_coverage_with_related()
+    (jobleft-inspired slice, validated standalone first — see skills.py) after
+    live-verifying it produces the same result on every case skills_overlap did
+    (an exact/implied match still scores 1.0, a total gap still scores 0) and
+    additionally gives half credit for a REAL adjacent skill (pytorch on a
+    tensorflow-only JD) instead of a full gap. `related` skills are folded into
+    `matched` for display — they're genuine partial evidence, not a plain gap —
+    but the coverage MATH still only gives them half weight, so the fraction
+    itself doesn't silently inflate.
     """
     job_skills = [s for s in (job.skills or []) if s]
     profile_skills = [s for s in (profile.skills or []) if s]
@@ -395,12 +499,14 @@ def _skill_score(job: Job, profile: UserProfile) -> tuple[float, list[str], list
     if not job_skills or not profile_skills:
         return 0.5, [], sorted({s.strip() for s in job_skills})[:8]  # nothing to compare → neutral
 
-    matched, gaps = skills_overlap(job_skills, profile_skills)
-    coverage = len(matched) / len(job_skills)
-    # Damp confidence when the job lists very few skills (noisy denominator).
+    coverage, matched, gaps, related = skill_coverage_with_related(job_skills, profile_skills)
+    # Damp confidence when the job lists very few skills (noisy denominator) —
+    # same rule as before the swap, applied to the (now partial-credit-aware)
+    # coverage fraction.
     if len(job_skills) < 3:
         coverage = 0.5 + (coverage - 0.5) * (len(job_skills) / 3)
-    return coverage, matched[:12], gaps[:8]
+    matched_display = [*matched, *(f"{jd} (via {pf})" for jd, pf in related)]
+    return coverage, matched_display[:12], gaps[:8]
 
 
 def _interest_score(job: Job, profile: UserProfile) -> float:
@@ -700,9 +806,35 @@ def score(job: Job, profile: UserProfile, semantic: float | None = None) -> Verd
         if job.cap_exempt in ("yes", "likely") or job.known_h1b_sponsor:
             reasons.append("Employer has a positive sponsorship signal")
             red_flags.append("Confirm sponsorship policy during application")
+        elif not job.description:
+            # Distinct from "employer's JD is silent on sponsorship" — here
+            # there's no JD text at all (e.g. a curated feed whose apply URL
+            # points at an ATS with no public description API), so the hard
+            # walls above (explicit_no_sponsorship, citizenship, clearance)
+            # never had anything to scan. Say that plainly instead of
+            # implying the employer was asked and said nothing.
+            red_flags.append(
+                "Sponsorship not stated (no job description available to verify) "
+                "- read the actual posting before applying"
+            )
+            force_flag = True
         else:
             red_flags.append("Sponsorship not stated - verify before applying")
             force_flag = True
+    if profile.min_annual_pay_usd and profile.min_annual_pay_usd > 0:
+        # jobleft-inspired slice (score.ts::evaluateDealBreakers's pay check).
+        # Flag, not hard-reject — this codebase's convention is to flag on
+        # uncertainty rather than block, and scraped salary fields are
+        # frequently missing/wrong; jobleft can afford a hard block because
+        # its postings are read straight from the employer's own board.
+        # Only fires when we actually have a number to compare — silence
+        # (job.salary_max is None) says nothing about whether the job clears
+        # the floor, so it stays unflagged rather than penalized for missing data.
+        top_pay = job.salary_max or job.salary_min
+        if top_pay is not None and (job.salary_currency or "USD") == "USD" and top_pay < profile.min_annual_pay_usd:
+            red_flags.append(
+                f"Pay tops out at ${top_pay:,.0f}, below your ${profile.min_annual_pay_usd:,} minimum"
+            )
     if borderline_yoe and effective_yoe_min is not None:
         red_flags.append(f"Slightly above target YoE ({effective_yoe_min})")
         force_flag = True

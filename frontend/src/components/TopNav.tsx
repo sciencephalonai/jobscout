@@ -37,6 +37,7 @@ import AddToWatchlistModal from './AddToWatchlistModal'
 import SettingsModal from './SettingsModal'
 import HelpModal from './HelpModal'
 import { UserMenu } from '../auth/UserMenu'
+import type { SourceStatus } from '../types'
 
 // The primary action does two different things depending on whether a profile is
 // active, and the label alone never made that obvious. Both variants are spelled
@@ -46,6 +47,19 @@ const PRIMARY_HELP = {
   matched: 'Searches with your target roles and keeps only the roles that pass your eligibility gates.',
 }
 const WATCHLIST_HELP = 'Re-checks only the companies you watch — fast and cheap.'
+
+// Mirrors backend source_intelligence.ACADEMIC_TIER1_TITLES. Real title variants
+// for research-lab/university work that a generic "data scientist" keyword search
+// never surfaces — universities post under these titles, not industry ones. Added
+// to the search only for cap-exempt-preferring profiles (the population actually
+// looking for this track), same gating as the backend's silent auto-refill.
+const ACADEMIC_TIER1_TITLES = [
+  'research data analyst', 'research programmer', 'research software developer',
+  'research software engineer', 'research computing facilitator',
+  'research computing consultant', 'scientific software developer',
+  'analytics engineer research', 'ai research assistant', 'ml research assistant',
+  'statistical programmer', 'research data scientist',
+]
 
 type NavIconName = 'foryou' | 'discover' | 'tracker' | 'saved' | 'companies' | 'profile' | 'admin'
 
@@ -163,6 +177,38 @@ function AutomationPanel({ dark = true }: { dark?: boolean }) {
   )
 }
 
+// Round 9 S3-T1: while "Get latest jobs" is running, show what the backend
+// is already tracking per source (/api/sources/status, polled fast during a
+// run) instead of a bare "Searching sources…" spinner. `last_run_status`
+// reads "running" for a source still mid-fetch, so this list ticks live as
+// each source finishes.
+function IngestProgressList({ sources }: { sources: SourceStatus[] }) {
+  const active = [...sources]
+    .filter((source) => source.last_run_status === 'running' || source.last_run_status === 'done' || source.last_run_status === 'failed')
+    .sort((a, b) => (a.last_run_at && b.last_run_at ? b.last_run_at.localeCompare(a.last_run_at) : 0))
+    .slice(0, 8)
+  if (active.length === 0) return null
+  return (
+    <ul aria-live="polite" className="mt-1 space-y-0.5 rounded-lg bg-white/[0.04] px-2 py-1.5 text-[0.66rem]">
+      {active.map((source) => {
+        const skipped = (source.last_skipped_fuzzy ?? 0) + (source.last_skipped_denylist ?? 0)
+        const dotColor = source.last_run_status === 'running' ? 'bg-amber-400 animate-pulse'
+          : source.last_run_status === 'failed' ? 'bg-red-400' : 'bg-emerald-400'
+        return (
+          <li key={source.source} className="flex items-center justify-between gap-2 text-white/60">
+            <span title={source.source} className="flex items-center gap-1.5 truncate"><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />{source.source}</span>
+            <span className="shrink-0 tabular-nums text-white/40">
+              {source.last_run_status === 'running'
+                ? 'running…'
+                : `${source.last_ingested ?? 0} new${skipped ? `, ${skipped} filtered` : ''}`}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function Sidebar() {
   const { activeProfileId, setActiveProfileId } = useActiveProfile()
   const { data: profiles } = useProfiles()
@@ -170,7 +216,7 @@ function Sidebar() {
   const refreshCompanies = useRefreshCompanies()
   const queryClient = useQueryClient()
   const { data: stats } = useStats()
-  const { data: sourceStatus } = useSourcesStatus()
+  const { data: sourceStatus } = useSourcesStatus(ingest.isPending)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
@@ -188,7 +234,9 @@ function Sidebar() {
   }
 
   const getLatest = () => {
-    const keywords = active?.target_titles?.length ? active.target_titles : ['software engineer', 'data engineer', 'data scientist']
+    const keywords = active?.target_titles?.length
+      ? [...active.target_titles, ...(active.prefer_cap_exempt ? ACADEMIC_TIER1_TITLES : [])]
+      : ['software engineer', 'data engineer', 'data scientist']
     ingest.mutate({ keywords, results_wanted: 250, profile_id: activeProfileId ?? undefined }, { onSuccess: refreshJobQueries })
   }
 
@@ -219,7 +267,9 @@ function Sidebar() {
         <button type="button" onClick={getLatest} disabled={isBusy} title={active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic} className="control-focus flex h-9 w-full items-center justify-between rounded-lg bg-signal-600 px-3 text-xs font-semibold text-white hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-50">
           <span>{ingest.isPending ? 'Searching sources…' : active ? 'Find profile matches' : 'Get latest jobs'}</span><ArrowUpRight size={15} weight="bold" className="shrink-0" />
         </button>
-        <p className="px-2 pb-0.5 text-[0.66rem] leading-4 text-white/40">{active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic}</p>
+        {ingest.isPending && sourceStatus ? <IngestProgressList sources={sourceStatus} /> : (
+          <p className="px-2 pb-0.5 text-[0.66rem] leading-4 text-white/40">{active ? PRIMARY_HELP.matched : PRIMARY_HELP.generic}</p>
+        )}
         <button type="button" onClick={refreshWatchlist} disabled={isBusy} title={WATCHLIST_HELP} className="control-focus flex h-9 w-full items-center justify-between rounded-lg border border-white/10 px-3 text-xs font-medium text-white/70 hover:bg-white/[0.055] hover:text-white disabled:opacity-50">
           <span>{refreshCompanies.isPending ? 'Refreshing…' : 'Refresh watchlist'}</span><ArrowClockwise size={15} />
         </button>
@@ -259,7 +309,9 @@ function MobileDrawer({ onClose }: { onClose: () => void }) {
   const busy = ingest.isPending || refreshCompanies.isPending
 
   const getLatest = () => {
-    const keywords = active?.target_titles?.length ? active.target_titles : ['software engineer', 'data engineer', 'data scientist']
+    const keywords = active?.target_titles?.length
+      ? [...active.target_titles, ...(active.prefer_cap_exempt ? ACADEMIC_TIER1_TITLES : [])]
+      : ['software engineer', 'data engineer', 'data scientist']
     ingest.mutate({ keywords, results_wanted: 250, profile_id: activeProfileId ?? undefined })
   }
 

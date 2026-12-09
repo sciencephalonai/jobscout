@@ -820,3 +820,107 @@ def test_defense_prime_rejected_even_with_keyword_free_description() -> None:
                                       needs_sponsorship=True,
                                       target_titles=["software engineer"]))
         assert verdict.verdict == "reject", company
+
+
+# ── Pay floor (jobleft-inspired slice) ──────────────────────────────────────
+
+def test_below_pay_floor_is_flagged_not_rejected() -> None:
+    """Flag, not hard-reject — matches this codebase's uncertainty philosophy,
+    unlike jobleft's hard block (see verdict.py's comment on the check)."""
+    v = score(
+        _job(salary_max=80_000, salary_currency="USD"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert any("pay tops out" in r.lower() for r in v.red_flags)
+    assert v.verdict != "reject"
+
+
+def test_pay_at_or_above_floor_is_not_flagged() -> None:
+    v = score(
+        _job(salary_max=150_000, salary_currency="USD"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_missing_pay_data_is_not_flagged() -> None:
+    """Silence about pay isn't evidence the job fails the floor — no salary
+    data at all should never be penalized, only a stated number below it."""
+    v = score(
+        _job(salary_max=None, salary_min=None),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_non_usd_pay_is_not_compared() -> None:
+    v = score(
+        _job(salary_max=80_000, salary_currency="EUR"),
+        _profile(min_annual_pay_usd=120_000),
+    )
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+def test_no_pay_preference_never_flags() -> None:
+    """Default (None) — every existing profile before this slice — must
+    behave identically to before the swap: no flag, ever."""
+    v = score(_job(salary_max=50_000, salary_currency="USD"), _profile())
+    assert not any("pay tops out" in r.lower() for r in v.red_flags)
+
+
+# ── Total experience months (jobleft-inspired, additive, not yet wired) ─────
+
+def test_total_experience_months_sums_multiple_roles() -> None:
+    from jobscout.models import ExperienceEntry, StructuredResume
+    from jobscout.verdict import total_experience_months
+
+    p = _profile(structured_resume=StructuredResume(experience=[
+        ExperienceEntry(company="A", title="Intern", start_date="June 2025", end_date="August 2025"),
+        ExperienceEntry(company="B", title="Analyst", start_date="October 2023", end_date="June 2024"),
+    ]))
+    months = total_experience_months(p)
+    assert months is not None
+    assert 11 <= months <= 13  # ~3mo + ~8mo, allowing for month-length rounding
+
+
+def test_total_experience_months_handles_current_role() -> None:
+    from jobscout.models import ExperienceEntry, StructuredResume
+    from jobscout.verdict import total_experience_months
+
+    p = _profile(structured_resume=StructuredResume(experience=[
+        ExperienceEntry(company="A", title="Engineer", start_date="January 2020", current=True),
+    ]))
+    months = total_experience_months(p)
+    assert months is not None
+    assert months > 60  # January 2020 to now (2026+) is well over 5 years
+
+
+def test_total_experience_months_none_without_structured_resume() -> None:
+    from jobscout.verdict import total_experience_months
+
+    assert total_experience_months(_profile()) is None
+
+
+def test_total_experience_months_none_without_any_dates() -> None:
+    from jobscout.models import ExperienceEntry, StructuredResume
+    from jobscout.verdict import total_experience_months
+
+    p = _profile(structured_resume=StructuredResume(experience=[
+        ExperienceEntry(company="A", title="Engineer"),  # no dates at all
+    ]))
+    assert total_experience_months(p) is None
+
+
+def test_total_experience_months_skips_unparseable_or_inverted_dates() -> None:
+    """A role with a garbled date, or an end before its start, is skipped
+    rather than crashing or producing a negative contribution."""
+    from jobscout.models import ExperienceEntry, StructuredResume
+    from jobscout.verdict import total_experience_months
+
+    p = _profile(structured_resume=StructuredResume(experience=[
+        ExperienceEntry(company="A", title="Real role", start_date="June 2025", end_date="August 2025"),
+        ExperienceEntry(company="B", title="Bad dates", start_date="June 2025", end_date="January 2020"),
+    ]))
+    months = total_experience_months(p)
+    assert months is not None
+    assert 2 <= months <= 4  # only the real role counted

@@ -70,7 +70,8 @@ def test_refresh_adapter_covers_workday_and_workable():
     # "Get companies" can now build these adapters for cap-exempt refresh.
     for ats in (
         "greenhouse", "lever", "ashby", "workable", "workday", "recruitee",
-        "smartrecruiters",
+        "smartrecruiters", "breezy", "teamtailor", "personio", "trakstar_hire",
+        "polymer",
     ):
         assert ats in _REFRESH_ADAPTER
 

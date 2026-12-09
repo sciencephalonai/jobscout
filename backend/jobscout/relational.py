@@ -41,6 +41,7 @@ class RelationalStore(Protocol):
     def finish_run(
         self, run_id: str, count_ingested: int, count_failed: int,
         count_seen: int = 0, count_filtered: int = 0, count_closed: int = 0,
+        count_skipped_fuzzy: int = 0, count_skipped_denylist: int = 0,
         error: str | None = None,
     ) -> None: ...
     def get_recent_runs(self, limit: int = 50) -> list[RunLog]: ...
@@ -280,7 +281,12 @@ class DuckDBRelationalStore:
         for _col in ("region", "site"):
             with contextlib.suppress(Exception):
                 self._conn.execute(f"ALTER TABLE companies ADD COLUMN {_col} VARCHAR")
-        for _col in ("count_seen", "count_filtered", "count_closed"):
+        for _col in (
+            "count_seen", "count_filtered", "count_closed",
+            # Round 9 S3-T1.2: break out WHY jobs were skipped pre-embed, not
+            # just a total, so the live progress list can show it.
+            "count_skipped_fuzzy", "count_skipped_denylist",
+        ):
             with contextlib.suppress(Exception):
                 self._conn.execute(f"ALTER TABLE runs ADD COLUMN {_col} INTEGER DEFAULT 0")
         # Saved searches — pinned query+filters for "new since last visit" alerts.
@@ -530,6 +536,8 @@ class DuckDBRelationalStore:
         count_seen: int = 0,
         count_filtered: int = 0,
         count_closed: int = 0,
+        count_skipped_fuzzy: int = 0,
+        count_skipped_denylist: int = 0,
         error: str | None = None,
     ) -> None:
         """Mark a run as done (or failed if *error* is provided) and record counts."""
@@ -538,19 +546,22 @@ class DuckDBRelationalStore:
         self._conn.execute(
             """
             UPDATE runs
-               SET finished_at    = ?,
-                   count_ingested = ?,
-                   count_failed   = ?,
-                   count_seen     = ?,
-                   count_filtered = ?,
-                   count_closed   = ?,
-                   error          = ?,
-                   status         = ?
+               SET finished_at         = ?,
+                   count_ingested      = ?,
+                   count_failed        = ?,
+                   count_seen          = ?,
+                   count_filtered      = ?,
+                   count_closed        = ?,
+                   count_skipped_fuzzy    = ?,
+                   count_skipped_denylist = ?,
+                   error               = ?,
+                   status              = ?
              WHERE id = ?
             """,
             [
                 finished_at, count_ingested, count_failed, count_seen,
-                count_filtered, count_closed, error, status, run_id,
+                count_filtered, count_closed, count_skipped_fuzzy,
+                count_skipped_denylist, error, status, run_id,
             ],
         )
 
@@ -652,7 +663,8 @@ class DuckDBRelationalStore:
             """
             SELECT id, source, started_at, finished_at,
                    count_ingested, count_failed, count_seen, count_filtered,
-                   count_closed, error, status
+                   count_closed, count_skipped_fuzzy, count_skipped_denylist,
+                   error, status
               FROM runs
              ORDER BY started_at DESC
              LIMIT ?
@@ -667,7 +679,7 @@ class DuckDBRelationalStore:
         Each dict contains:
         ``source``, ``last_run_at``, ``last_run_status``,
         ``last_ingested``, ``last_failed``, ``last_error``,
-        ``total_ingested``.
+        ``last_skipped_fuzzy``, ``last_skipped_denylist``, ``total_ingested``.
         """
         # Latest run per source
         rows = self._conn.execute(
@@ -688,6 +700,8 @@ class DuckDBRelationalStore:
                    r.count_seen     AS last_seen,
                    r.count_filtered AS last_filtered,
                    r.count_closed   AS last_closed,
+                   r.count_skipped_fuzzy    AS last_skipped_fuzzy,
+                   r.count_skipped_denylist AS last_skipped_denylist,
                    r.error          AS last_error,
                    agg.total_ingested
               FROM ranked r
@@ -711,8 +725,10 @@ class DuckDBRelationalStore:
                 "last_seen": row[5],
                 "last_filtered": row[6],
                 "last_closed": row[7],
-                "last_error": row[8],
-                "total_ingested": row[9],
+                "last_skipped_fuzzy": row[8],
+                "last_skipped_denylist": row[9],
+                "last_error": row[10],
+                "total_ingested": row[11],
             }
             for row in rows
         ]
@@ -857,7 +873,13 @@ class DuckDBRelationalStore:
         return [TailoredResumeRecord.model_validate_json(r[0]) for r in rows]
 
     def get_tailored(self, profile_id: str, job_id: str) -> TailoredResumeRecord | None:
-        """Return the tailored-resume record for one (profile, job), or None."""
+        """Return the one tailored-resume record for this (profile, job) pair,
+        or None. jobleft-inspired slice: lets a caller short-circuit re-calling
+        the tailoring LLM when a build for this exact fingerprint already
+        exists — mirrors get_deep_match's fingerprint-cache pattern below,
+        which the tailor endpoint already had for its deep-match sub-call but
+        not for the (more expensive, structured-selection) tailoring call
+        itself."""
         row = self._conn.execute(
             "SELECT data FROM tailored_resumes WHERE profile_id = ? AND job_id = ?",
             [profile_id, job_id],
@@ -1207,7 +1229,8 @@ def _row_to_run_log(row: tuple) -> RunLog:
     """Map a runs-table row to the RunLog model."""
     (
         id_, source, started_at, finished_at, count_ingested, count_failed,
-        count_seen, count_filtered, count_closed, error, status,
+        count_seen, count_filtered, count_closed, count_skipped_fuzzy,
+        count_skipped_denylist, error, status,
     ) = row
     return RunLog(
         id=id_,
@@ -1219,6 +1242,8 @@ def _row_to_run_log(row: tuple) -> RunLog:
         count_seen=count_seen or 0,
         count_filtered=count_filtered or 0,
         count_closed=count_closed or 0,
+        count_skipped_fuzzy=count_skipped_fuzzy or 0,
+        count_skipped_denylist=count_skipped_denylist or 0,
         error=error,
         status=status or "running",
     )

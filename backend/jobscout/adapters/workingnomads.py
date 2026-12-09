@@ -24,7 +24,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, keyword_title_match
 
 log = logging.getLogger(__name__)
 
@@ -107,8 +107,6 @@ class WorkingNomadsAdapter:
         if results_wanted <= 0:
             return
 
-        search_term = " ".join(k.strip() for k in keywords if k.strip()).lower().strip()
-
         try:
             resp = http.get(_BASE_URL, api_source=self.method == "api")
         except DomainBlockedError as exc:
@@ -154,7 +152,7 @@ class WorkingNomadsAdapter:
                     continue
 
                 # Client-side keyword filter (title only, case-insensitive).
-                if search_term and search_term not in title.lower():
+                if not keyword_title_match(title, keywords):
                     continue
 
                 # Date filter.

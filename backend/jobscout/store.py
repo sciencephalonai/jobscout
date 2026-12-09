@@ -518,6 +518,46 @@ class WeaviateStore:
         props = dict(res.objects[0].properties)
         return _props_to_job(props, job_id=props.get("job_id", ""))
 
+    def find_by_company(self, company: str, limit: int = 50) -> list[Job]:
+        """Return up to *limit* already-indexed, ACTIVE jobs for this EXACT
+        company string (Weaviate's `equal` filter is a literal string match —
+        `company` is stored as each adapter's raw display name, never
+        normalized, so this only catches reposts sharing the identical
+        company string).
+
+        Only `is_active` jobs are returned: this feeds the pre-embed
+        cross-source dedup check, and a CLOSED job with a similar title must
+        never suppress a genuinely new, currently-open posting — a company
+        re-opening a role it closed months ago is a new listing, not a repost
+        of the stale one.
+
+        Round 9 S1-T3: the pre-embed dedup check. Known limitation: a company
+        name formatted differently across two sources ("Stripe" vs "Stripe,
+        Inc.") won't match here — catching that needs fuzzy company matching
+        against the whole index, a bigger feature, not attempted. This catches
+        the common case (the same source, or two sources that format company
+        names identically) cheaply; it's a real improvement over zero pre-embed
+        dedup, not a complete one.
+        """
+        from weaviate.classes.query import Filter
+
+        collection = self._client.collections.get(COLLECTION_NAME)
+        try:
+            res = collection.query.fetch_objects(
+                filters=(
+                    Filter.by_property("company").equal(company)
+                    & Filter.by_property("is_active").equal(True)
+                ),
+                limit=limit,
+            )
+        except Exception:
+            log.warning("find_by_company_failed company=%s", company, exc_info=True)
+            return []
+        return [
+            _props_to_job(dict(obj.properties), job_id=str(dict(obj.properties).get("job_id", "")))
+            for obj in res.objects
+        ]
+
     def purge_older_than(self, cutoff: datetime) -> int:
         """Delete jobs whose ``posted_date`` (or ``ingested_at`` when date is unknown)
         is before *cutoff*. Returns the number of objects deleted. Explicit cleanup

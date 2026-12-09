@@ -1,9 +1,10 @@
 // Root app: routes + the Jobs page (Discover and the locked For You recommendation view).
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Routes, Route, Navigate, Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { BookmarkSimple, ClipboardText, MagicWand, Sparkle, UserCircle } from '@phosphor-icons/react'
 import type { JobFilters } from './types'
-import { useJobs, useSourcesStatus, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
+import { useJobs, useNewJobsCount, useSourcesStatus, useCompanies, useCreateSavedSearch, useDeepMatchTopN, useDeepResults, useHydrateDeepResults } from './api/client'
 import { ProfileProvider, useActiveProfile } from './ProfileContext'
 import FilterBar from './components/FilterBar'
 import SearchBar from './components/SearchBar'
@@ -17,6 +18,10 @@ import SavedSearchesPanel from './components/SavedSearchesPanel'
 import AppShell from './components/AppShell'
 
 const APPLY_KEY = 'jobscout.applyFilters'
+// "View jobs" from the Companies tab hands a single company name off through
+// this key (same pattern as APPLY_KEY for saved searches) so either Jobs
+// route can pick it up on mount without needing URL search-param plumbing.
+export const COMPANY_FILTER_KEY = 'jobscout.applyCompanyFilter'
 
 /**
  * "New since your last visit" for the For You feed. Local-only by design — this
@@ -61,10 +66,29 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [noProfileTipDismissed, setNoProfileTipDismissed] = useState(false)
   const [showOnlyNew, setShowOnlyNew] = useState(false)
-  const { activeProfileId } = useActiveProfile()
+  const { activeProfileId, profileResolved } = useActiveProfile()
   const createSaved = useCreateSavedSearch()
   const deepTopN = useDeepMatchTopN()
   const lastSeen = useLastSeen(forYou ? activeProfileId : null)
+  // Backlog: "auto deep-match top-N" — locked interpretation (user's own
+  // call, asked explicitly since this spends real LLM calls without a
+  // click): auto-fires ONCE per profile, only on a first-ever For You
+  // visit with zero analyzed jobs yet, bounded to top 3 (not the manual
+  // button's 10) — informed via a banner after, never silent, never
+  // repeats. localStorage flag is the "once" gate, same pattern as
+  // useLastSeen just above.
+  const [autoAnalyzedBanner, setAutoAnalyzedBanner] = useState(false)
+  const autoDeepMatchTriedRef = useRef<string | null>(null)
+  // Round 9 S3-T2: "N new jobs" banner for Discover (For You already has its
+  // own "new since last visit" pill above, over the loaded page only — this
+  // one is a real backend count against every matching job, not just the
+  // ones already on screen). The cutoff is set once, on mount, and only
+  // moves forward when the banner is clicked — it deliberately does NOT
+  // reset on a filter change (kept simple: "new since this view loaded",
+  // not "new since this exact filter combination was last active").
+  const [bannerSince, setBannerSince] = useState(() => new Date().toISOString())
+  const queryClient = useQueryClient()
+  const resultsHeadingRef = useRef<HTMLHeadingElement>(null)
 
   // Apply a saved search handed off from the Saved tab (via localStorage), once.
   useEffect(() => {
@@ -72,6 +96,17 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     if (raw) {
       localStorage.removeItem(APPLY_KEY)
       try { setFilters({ ...DEFAULT_FILTERS, ...JSON.parse(raw), page: 1 }) } catch { /* ignore */ }
+    }
+  }, [])
+
+  // "View jobs" from the Companies tab: apply a single-company filter on top
+  // of whichever view (For You or Discover) the user landed on, so it's a
+  // plain filter, not a separate mode — every other filter still composes.
+  useEffect(() => {
+    const company = localStorage.getItem(COMPANY_FILTER_KEY)
+    if (company) {
+      localStorage.removeItem(COMPANY_FILTER_KEY)
+      setFilters((f) => ({ ...f, company: [company], page: 1 }))
     }
   }, [])
 
@@ -101,7 +136,14 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     profile_id: activeProfileId ?? undefined,
   }
   const { data, isLoading, isFetching, isError, error } = useJobs(effectiveFilters, {
-    enabled: !missingProfile,
+    // Slice fix (jobleft-review round): don't fire until profile resolution
+    // has actually settled. On a first-ever visit activeProfileId briefly
+    // reads null before GET /api/profiles resolves — that's indistinguishable
+    // from a real "no profile" without profileResolved, so the old
+    // `enabled: !missingProfile` gate fired once with no profile_id, got
+    // aborted, and refired once the real id landed. Gating on
+    // profileResolved too means exactly one request, ever, per filter change.
+    enabled: !missingProfile && profileResolved,
     // Keep the previous list on screen while a filter/sort change refetches —
     // a cold spinner on every pill click reads as "slow" even when it isn't.
     keepPreviousData: true,
@@ -110,6 +152,16 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     refetchInterval: forYou && !missingProfile ? 60_000 : false,
   })
   const { data: sources } = useSourcesStatus()
+  const { data: registryCompanies } = useCompanies({})
+  const { data: newSinceCount } = useNewJobsCount(effectiveFilters, bannerSince, !forYou && !missingProfile)
+  const showNewBanner = () => {
+    queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    setBannerSince(new Date().toISOString())
+    // a11y (Round 9 S3-review): the button just clicked unmounts once
+    // newSinceCount drops back toward 0 — move focus to the results heading
+    // instead of silently dropping it to <body>.
+    resultsHeadingRef.current?.focus()
+  }
 
   // A disabled query can still have cached data for its key. Mask it explicitly
   // so a previous profile or generic result can never appear in the required state.
@@ -133,6 +185,39 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
     () => filteredJobs.filter((j) => !deepResults[j.job_id]),
     [filteredJobs, deepResults],
   )
+
+  // Auto deep-match, once per profile — see the locked-interpretation
+  // comment above. Waits for allJobs to actually be loaded (isLoading
+  // false) so "zero analyzed" isn't mistaken for "nothing loaded yet".
+  useEffect(() => {
+    if (!forYou || !activeProfileId || isLoading || allJobs.length === 0) return
+    const key = `jobscout.autoDeepMatched:${activeProfileId}`
+    if (localStorage.getItem(key)) return
+    if (autoDeepMatchTriedRef.current === activeProfileId) return  // one attempt per mount, even mid-load
+    if (analyzedCount > 0) {
+      // Already has AI verdicts (e.g. from a prior manual run before this
+      // flag existed) — mark done without spending anything.
+      localStorage.setItem(key, '1')
+      return
+    }
+    // Bug caught in review: `unanalyzed` is derived from `filteredJobs`,
+    // which respects the "show only new" toggle — if that toggle happens
+    // to be on with nothing new loaded, `unanalyzed` is empty even though
+    // `allJobs` isn't. Batch selection here must be independent of that
+    // orthogonal UI filter, or the localStorage flag below gets written
+    // with an empty batch and the profile is silently, permanently
+    // skipped with no analysis ever run and no banner shown.
+    const batch = allJobs.filter((j) => !deepResults[j.job_id]).slice(0, 3).map((j) => j.job_id)
+    if (batch.length === 0) return  // nothing to analyze yet — try again next render, don't lock in
+    autoDeepMatchTriedRef.current = activeProfileId
+    localStorage.setItem(key, '1')
+    deepTopN.mutate(
+      { profileId: activeProfileId, jobIds: batch },
+      { onSuccess: () => setAutoAnalyzedBanner(true) },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forYou, activeProfileId, isLoading, allJobs, analyzedCount, deepResults])
+
   // Auto-rank by AI once any results exist; the "✕" chip reverts to server order.
   const [aiRankOverride, setAiRankOverride] = useState<boolean | null>(null)
   const aiRanked = (aiRankOverride ?? analyzedCount > 0)
@@ -182,6 +267,10 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
   }, [forYou])
 
   const sourceOptions = (sources ?? []).map((s) => s.source)
+  // Watched-company registry is the stable catalog for the Company filter —
+  // it's already fetched for the Companies tab, so this reuses that instead
+  // of adding a new high-cardinality aggregate query on every job search.
+  const companyOptions = Array.from(new Set((registryCompanies ?? []).map((c) => c.name))).sort()
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col overflow-hidden px-2.5 pb-2.5 pt-2.5 sm:px-3 xl:h-dvh xl:px-3.5 xl:pt-3">
@@ -242,19 +331,47 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
             filters={filters}
             facets={data?.facets}
             sourceOptions={sourceOptions}
+            companyOptions={companyOptions}
             hasActiveProfile={!!activeProfileId}
             recommendationLocked={forYou}
             onFilterChange={handleFilterChange}
             onClearFilters={handleClearFilters}
           />
-          {forYou && (newCount > 0 || showOnlyNew) && (
-            <button type="button" onClick={() => setShowOnlyNew((v) => !v)}
-              title="Roles added since you last opened For You"
-              className={`control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${showOnlyNew ? 'border-signal-300 bg-signal-600 text-white' : 'border-signal-200 bg-signal-50 text-signal-700 hover:bg-signal-100'}`}>
-              <Sparkle size={12} weight="fill" />
-              {showOnlyNew ? 'Showing new only — clear' : `${newCount} new since last visit`}
-            </button>
-          )}
+          {/* aria-live (Round 9 S3-review a11y fix): either banner mounts
+              asynchronously once a background poll resolves a nonzero count —
+              without this, a screen-reader user not already reading here has
+              no way to know new matches appeared. */}
+          <div aria-live="polite">
+            {forYou && (newCount > 0 || showOnlyNew) && (
+              <button type="button" onClick={() => setShowOnlyNew((v) => !v)}
+                title="Roles added since you last opened For You"
+                className={`control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${showOnlyNew ? 'border-signal-300 bg-signal-600 text-white' : 'border-signal-200 bg-signal-50 text-signal-700 hover:bg-signal-100'}`}>
+                <Sparkle size={12} weight="fill" />
+                {showOnlyNew ? 'Showing new only — clear' : `${newCount} new since last visit`}
+              </button>
+            )}
+            {/* Round 9 S3-T2: real backend count, not just what's on the loaded
+                page — never auto-swaps the list, click does the actual refetch. */}
+            {!forYou && !!newSinceCount && newSinceCount > 0 && (
+              <button type="button" onClick={showNewBanner}
+                title="New jobs matching your current filters"
+                className="control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border border-signal-200 bg-signal-50 px-2.5 py-1 text-[0.7rem] font-semibold text-signal-700 hover:bg-signal-100">
+                <Sparkle size={12} weight="fill" />
+                {newSinceCount} new job{newSinceCount === 1 ? '' : 's'} — Show
+              </button>
+            )}
+            {/* Auto deep-match's one-time, informed banner — see the locked
+                interpretation above; dismissible since it's not actionable,
+                just a heads-up that LLM calls were spent automatically. */}
+            {autoAnalyzedBanner && (
+              <button type="button" onClick={() => setAutoAnalyzedBanner(false)}
+                title="Dismiss"
+                className="control-focus mt-2 inline-flex items-center gap-1.5 rounded-full border border-signal-200 bg-signal-50 px-2.5 py-1 text-[0.7rem] font-semibold text-signal-700 hover:bg-signal-100">
+                <MagicWand size={12} weight="fill" />
+                Analyzed your top matches with AI — ✕
+              </button>
+            )}
+          </div>
         </div></>}
       </section>
 
@@ -330,6 +447,7 @@ function JobsPage({ forYou = false }: { forYou?: boolean }) {
             lookbackWindow={data?.lookback_window}
             recommendationOnly={!!effectiveFilters.recommendation_only}
             recommendationRefreshing={!!data?.recommendation_refreshing}
+            headingRef={resultsHeadingRef}
           />
         </div>
 

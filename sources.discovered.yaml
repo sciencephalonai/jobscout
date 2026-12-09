@@ -1,8 +1,476 @@
 # AUTO-GENERATED (workday tenants by scripts/probe_workday.py; other ATS by
-# discover_companies.py). Merged into sources.yaml at load. Safe to regenerate.
+# discover_companies.py, the Companies tab's "Save to seed" button, and
+# scripts/export_registry_to_discovered.py). Merged into sources.yaml at load.
+# Safe to regenerate.
 sources:
+  greenhouse:
+    companies:
+    - token: khanacademy
+      type: for_profit
+    - token: chanzuckerberginitiative
+      type: for_profit
+    - token: givewell
+      type: for_profit
+    - token: drweng
+      type: for_profit
+    - token: obsidiansecurity
+      type: for_profit
+    - token: veniceai
+      type: for_profit
+    - token: glossgenius
+      type: for_profit
+    - token: centriaautism
+      type: for_profit
+    - token: grafanalabs
+      type: for_profit
+    - token: cresta
+      type: for_profit
+    - token: cloverhealth
+      type: for_profit
+    - token: twitch
+      type: for_profit
+    - token: salesloft
+      type: for_profit
+    - token: zuora
+      type: for_profit
+    - token: liftoff
+      type: for_profit
+    - token: qventus
+      type: for_profit
+    - token: layerhealth
+      type: for_profit
+    - token: oddball
+      type: for_profit
+    - token: disney
+      type: for_profit
+    - token: betterhelp
+      type: for_profit
+    - token: testlio
+      type: for_profit
+    - token: nebius
+      type: for_profit
+    - token: apolloio
+      type: for_profit
+    - token: perfectserve
+      type: for_profit
+    - token: bigid
+      type: for_profit
+    - token: ccof
+      type: for_profit
+    - token: seatgeek
+      type: for_profit
+    - token: gremlin
+      type: for_profit
+    - token: spacex
+      type: for_profit
+    - token: accenturefederalservices
+      type: for_profit
+    - token: waymo
+      type: for_profit
+    - token: judihealth
+      type: for_profit
+    - token: fanduel
+      type: for_profit
+    - token: yipitdata
+      type: for_profit
+    - token: moloco
+      type: for_profit
+    - token: americaninstitutesforresearch
+      type: for_profit
+    - token: butcherbox
+      type: for_profit
+    - token: aircallioinc
+      type: for_profit
+    - token: cordance
+      type: for_profit
+    - token: canonical
+      type: for_profit
+    - token: zscaler
+      type: for_profit
+    - token: barkleyokrp
+      type: for_profit
+    - token: gomotive
+      type: for_profit
+    - token: uasi
+      type: for_profit
+    - token: baselayer
+      type: for_profit
+    - token: kepora
+      type: for_profit
+    - token: lilasciences
+      type: for_profit
+    - token: newsbreak
+      type: for_profit
+    - token: perpay
+      type: for_profit
+    - token: samayaai
+      type: for_profit
+    - token: taxreliefadvocates
+      type: for_profit
+    - token: thebrattlegroup
+      type: for_profit
+    - token: thenuclearcompany
+      type: for_profit
+    - token: transmarketgroup
+      type: for_profit
+    - token: hearst
+      type: for_profit
+    - token: terrapowerllc
+      type: for_profit
+    - token: polyai
+      type: for_profit
+    - token: block
+      type: for_profit
+    - token: janestreet
+      type: for_profit
+    - token: yext
+      type: for_profit
+    - token: map
+      type: for_profit
+    - token: togetherai
+      type: for_profit
+    - token: coreweave
+      type: for_profit
+    - token: machindustries
+      type: for_profit
+    - token: andurilindustries
+      type: for_profit
+    - token: vercel
+      type: for_profit
+    - token: garnerhealth
+      type: for_profit
+    - token: accordion
+      type: for_profit
+    - token: rithum
+      type: for_profit
+    - token: socket
+      type: for_profit
+    - token: instalilyai
+      type: for_profit
+    - token: stripe
+      type: for_profit
+    - token: anthropic
+      type: for_profit
+    - token: clickhouse
+      type: for_profit
+    - token: databricks
+      type: for_profit
+    - token: tailscale
+      type: for_profit
+    - token: samsara
+      type: for_profit
+    - token: verkada
+      type: for_profit
+    - token: figma
+      type: for_profit
+    - token: asana
+      type: for_profit
+    - token: nuro
+      type: for_profit
+    - token: postman
+      type: for_profit
+    - token: hightouch
+      type: for_profit
+    - token: fivetran
+      type: for_profit
+    - token: oscar
+      type: for_profit
+    - token: intercom
+      type: for_profit
+    - token: launchdarkly
+      type: for_profit
+    - token: flexport
+      type: for_profit
+    - token: brex
+      type: for_profit
+    - token: singlestore
+      type: for_profit
+    - token: airtable
+      type: for_profit
+    - token: planetscale
+      type: for_profit
+    - token: cribl
+      type: for_profit
+    - token: watershed
+      type: for_profit
+    - token: gusto
+      type: for_profit
+    - token: chainguard
+      type: for_profit
+    - token: amplitude
+      type: for_profit
+    - token: greenhouse
+      type: for_profit
+    - token: faire
+      type: for_profit
+    - token: latitude
+      type: for_profit
+    - token: nanonets
+      type: for_profit
+    - token: apiiro
+      type: for_profit
+    - token: instacart
+      type: for_profit
+    - token: raft
+      type: for_profit
+    - token: yugabyte
+      type: for_profit
+    - token: assemblyai
+      type: for_profit
+    - token: mercury
+      type: for_profit
+    - token: checkr
+      type: for_profit
+    - token: mixpanel
+      type: for_profit
+    - token: lithic
+      type: for_profit
+    - token: descope
+      type: for_profit
+    - token: labelbox
+      type: for_profit
+    - token: builder
+      type: for_profit
+    - token: osano
+      type: for_profit
+    - token: warp
+      type: for_profit
+    - token: figure
+      type: for_profit
+    - token: zoominfo
+      type: for_profit
+    - token: huntress
+      type: for_profit
+    - token: wikimedia
+      type: for_profit
+    - token: alloy
+      type: for_profit
+    - token: extend
+      type: for_profit
+    - token: carta
+      type: for_profit
+    - token: cockroachlabs
+      type: for_profit
+    - token: buildkite
+      type: for_profit
+    - token: starburst
+      type: for_profit
+    - token: endorlabs
+      type: for_profit
+    - token: stackblitz
+      type: for_profit
+    - token: contentful
+      type: for_profit
+    - token: speechmatics
+      type: for_profit
+    - token: mozilla
+      type: for_profit
+    - token: 6sense
+      type: for_profit
+    - token: webflow
+      type: for_profit
+    - token: stacklok
+      type: for_profit
+    - token: storyblok
+      type: for_profit
+    - token: lattice
+      type: for_profit
+    - token: orca
+      type: for_profit
+    - token: codeorg
+      type: for_profit
+  lever:
+    companies:
+    - token: finn
+      type: for_profit
+    - token: vtg
+      type: for_profit
+    - token: Flex
+      type: for_profit
+    - token: workwave
+      type: for_profit
+    - token: pointclickcare
+      type: for_profit
+    - token: field-ai
+      type: for_profit
+    - token: lyrahealth
+      type: for_profit
+    - token: mulliganfunding
+      type: for_profit
+    - token: plus-2
+      type: for_profit
+    - token: palantir
+      type: for_profit
+    - token: matchgroup
+      type: for_profit
+    - token: coderpad
+      type: for_profit
+    - token: novara
+      type: for_profit
+    - token: startengine
+      type: for_profit
+    - token: termgrid
+      type: for_profit
+    - token: aircall
+      type: for_profit
+    - token: traackr
+      type: for_profit
+    - token: openx
+      type: for_profit
+    - token: voleon
+      type: for_profit
+    - token: wealthfront
+      type: for_profit
+    - token: sambatv
+      type: for_profit
+    - token: waveapps
+      type: for_profit
+    - token: unusual
+      type: for_profit
+    - token: AIFund
+      type: for_profit
+    - token: goodleap
+      type: for_profit
+    - token: skyways
+      type: for_profit
+    - token: gopuff
+      type: for_profit
+    - token: metabase
+      type: for_profit
+    - token: outreach
+      type: for_profit
+    - token: immuta
+      type: for_profit
+    - token: zerotier
+      type: for_profit
+    - token: porter
+      type: for_profit
+    - token: alloy
+      type: for_profit
+    - token: didomi
+      type: for_profit
+    - token: secureframe
+      type: for_profit
+    - token: sysdig
+      type: for_profit
+    - token: angellist
+      type: for_profit
+    - token: neon
+      type: for_profit
   ashby:
     companies:
+    - token: ema
+      type: for_profit
+    - token: adaption
+      type: for_profit
+    - token: PrimeIntellect
+      type: for_profit
+    - token: compscience
+      type: for_profit
+    - token: Sciemo
+      type: for_profit
+    - token: rillet
+      type: for_profit
+    - token: augustus
+      type: for_profit
+    - token: simile
+      type: for_profit
+    - token: super.com
+      type: for_profit
+    - token: lumin-digital
+      type: for_profit
+    - token: odysseyml
+      type: for_profit
+    - token: proxima-fusion
+      type: for_profit
+    - token: clickhouse
+      type: for_profit
+    - token: deepgram
+      type: for_profit
+    - token: claylabs
+      type: for_profit
+    - token: roboflow
+      type: for_profit
+    - token: quora
+      type: for_profit
+    - token: clickup
+      type: for_profit
+    - token: haydenai
+      type: for_profit
+    - token: socure
+      type: for_profit
+    - token: bespokelabs
+      type: for_profit
+    - token: dune
+      type: for_profit
+    - token: thumbtack
+      type: for_profit
+    - token: revenuecat
+      type: for_profit
+    - token: bayesianhealth
+      type: for_profit
+    - token: clark
+      type: for_profit
+    - token: retell-ai
+      type: for_profit
+    - token: stradahq
+      type: for_profit
+    - token: color-health
+      type: for_profit
+    - token: deposco
+      type: for_profit
+    - token: benchling
+      type: for_profit
+    - token: Higharc
+      type: for_profit
+    - token: Jerry.ai
+      type: for_profit
+    - token: abridge
+      type: for_profit
+    - token: deeter-analytics
+      type: for_profit
+    - token: flowengineering
+      type: for_profit
+    - token: foundationhealthcareers
+      type: for_profit
+    - token: kustomer
+      type: for_profit
+    - token: lightfield
+      type: for_profit
+    - token: liquid-ai
+      type: for_profit
+    - token: maximor
+      type: for_profit
+    - token: pangramlabs
+      type: for_profit
+    - token: quantcast
+      type: for_profit
+    - token: rubie
+      type: for_profit
+    - token: rula
+      type: for_profit
+    - token: sentilink
+      type: for_profit
+    - token: solace
+      type: for_profit
+    - token: theprimary
+      type: for_profit
+    - token: trulioo
+      type: for_profit
+    - token: yotta
+      type: for_profit
+    - token: voleon
+      type: for_profit
+    - token: leland
+      type: for_profit
+    - token: duck-duck-go
+      type: for_profit
+    - token: Citizen
+      type: for_profit
+    - token: zefr
+      type: for_profit
+    - token: embedding-vc
+      type: for_profit
     - token: openai
       type: for_profit
     - token: applied
@@ -14,8 +482,6 @@ sources:
     - token: elevenlabs
       type: for_profit
     - token: crusoe
-      type: for_profit
-    - token: clickhouse
       type: for_profit
     - token: skydio
       type: for_profit
@@ -31,13 +497,9 @@ sources:
       type: for_profit
     - token: writer
       type: for_profit
-    - token: benchling
-      type: for_profit
     - token: replit
       type: for_profit
     - token: langchain
-      type: for_profit
-    - token: deepgram
       type: for_profit
     - token: formenergy
       type: for_profit
@@ -94,8 +556,6 @@ sources:
     - token: astronomer
       type: for_profit
     - token: middesk
-      type: for_profit
-    - token: clickup
       type: for_profit
     - token: amplitude
       type: for_profit
@@ -219,184 +679,122 @@ sources:
       type: for_profit
     - token: maven
       type: for_profit
-  lever:
+  rippling:
     companies:
-    - token: gopuff
+    - token: walden-robotics
       type: for_profit
-    - token: metabase
+    - token: chess
       type: for_profit
-    - token: outreach
+    - token: button
       type: for_profit
-    - token: immuta
+    - token: steno-careers-page
       type: for_profit
-    - token: zerotier
+    - token: calibrate
       type: for_profit
-    - token: porter
+    - token: supplierio
       type: for_profit
-    - token: alloy
+    - token: orderco
       type: for_profit
-    - token: didomi
+    - token: covalent
       type: for_profit
-    - token: secureframe
+    - token: genlogs-corporation
       type: for_profit
-    - token: sysdig
+    - token: createmusicgroup
       type: for_profit
-    - token: angellist
-      type: for_profit
-    - token: neon
-      type: for_profit
-  greenhouse:
-    companies:
-    - token: stripe
-      type: for_profit
-    - token: anthropic
-      type: for_profit
-    - token: waymo
-      type: for_profit
-    - token: clickhouse
-      type: for_profit
-    - token: databricks
-      type: for_profit
-    - token: tailscale
-      type: for_profit
-    - token: samsara
-      type: for_profit
-    - token: verkada
-      type: for_profit
-    - token: figma
-      type: for_profit
-    - token: vercel
-      type: for_profit
-    - token: asana
-      type: for_profit
-    - token: nuro
-      type: for_profit
-    - token: postman
-      type: for_profit
-    - token: cresta
-      type: for_profit
-    - token: hightouch
-      type: for_profit
-    - token: fivetran
-      type: for_profit
-    - token: oscar
-      type: for_profit
-    - token: intercom
-      type: for_profit
-    - token: launchdarkly
-      type: for_profit
-    - token: flexport
-      type: for_profit
-    - token: brex
-      type: for_profit
-    - token: singlestore
-      type: for_profit
-    - token: airtable
-      type: for_profit
-    - token: planetscale
-      type: for_profit
-    - token: cribl
-      type: for_profit
-    - token: watershed
-      type: for_profit
-    - token: gusto
-      type: for_profit
-    - token: chainguard
-      type: for_profit
-    - token: amplitude
-      type: for_profit
-    - token: bigid
-      type: for_profit
-    - token: greenhouse
-      type: for_profit
-    - token: faire
-      type: for_profit
-    - token: latitude
-      type: for_profit
-    - token: nanonets
-      type: for_profit
-    - token: apiiro
-      type: for_profit
-    - token: instacart
-      type: for_profit
-    - token: raft
-      type: for_profit
-    - token: yugabyte
-      type: for_profit
-    - token: assemblyai
-      type: for_profit
-    - token: salesloft
-      type: for_profit
-    - token: mercury
-      type: for_profit
-    - token: checkr
-      type: for_profit
-    - token: mixpanel
-      type: for_profit
-    - token: lithic
-      type: for_profit
-    - token: descope
-      type: for_profit
-    - token: labelbox
-      type: for_profit
-    - token: builder
-      type: for_profit
-    - token: osano
-      type: for_profit
-    - token: khanacademy
-      type: for_profit
-    - token: warp
-      type: for_profit
-    - token: figure
-      type: for_profit
-    - token: zoominfo
-      type: for_profit
-    - token: huntress
-      type: for_profit
-    - token: wikimedia
-      type: for_profit
-    - token: alloy
-      type: for_profit
-    - token: extend
-      type: for_profit
-    - token: carta
-      type: for_profit
-    - token: cockroachlabs
-      type: for_profit
-    - token: buildkite
-      type: for_profit
-    - token: starburst
-      type: for_profit
-    - token: endorlabs
-      type: for_profit
-    - token: stackblitz
-      type: for_profit
-    - token: contentful
-      type: for_profit
-    - token: speechmatics
-      type: for_profit
-    - token: chanzuckerberginitiative
-      type: for_profit
-    - token: givewell
-      type: for_profit
-    - token: mozilla
-      type: for_profit
-    - token: 6sense
-      type: for_profit
-    - token: webflow
-      type: for_profit
-    - token: stacklok
-      type: for_profit
-    - token: storyblok
-      type: for_profit
-    - token: lattice
-      type: for_profit
-    - token: orca
-      type: for_profit
-    - token: codeorg
+    - token: skillable-careers
       type: for_profit
   workday:
     tenants:
+    - tenant: cornell
+      region: wd1
+      site: cornellCareerPage
+      type: university
+      name: Cornell University
+    - tenant: umd
+      region: wd1
+      site: UMCP
+      type: university
+      name: University of Maryland
+    - tenant: wisconsin
+      region: wd1
+      site: UW_Madison
+      type: university
+      name: University of Wisconsin–Madison
+    - tenant: northeastern
+      region: wd1
+      site: careers
+      type: university
+      name: Northeastern University
+    - tenant: georgetown
+      region: wd1
+      site: Georgetown_Admin_Careers
+      type: university
+      name: Georgetown University
+    - tenant: american
+      region: wd1
+      site: AU
+      type: university
+      name: American University
+    - tenant: uofl
+      region: wd1
+      site: UofLCareerSite
+      type: university
+      name: University of Louisville
+    - tenant: uakron
+      region: wd1
+      site: UACareers
+      type: university
+      name: University of Akron
+    - tenant: usnh
+      region: wd5
+      site: Careers
+      type: university
+      name: University System of New Hampshire
+    - tenant: vumc
+      region: wd1
+      site: vumccareers
+      type: hospital
+      name: Vanderbilt University Medical Center
+    - tenant: rfcuny
+      region: wd108
+      site: RFCUNY
+      type: nonprofit
+      name: Research Foundation CUNY
+    - tenant: uasys
+      region: wd5
+      site: UASYS
+      type: university
+      name: University of Arkansas System
+    - tenant: psu
+      region: wd1
+      site: PSU_Staff
+      type: university
+      name: Penn State University
+    - tenant: osu
+      region: wd1
+      site: OSUCareers
+      type: university
+      name: Ohio State University
+    - tenant: ccf
+      region: wd1
+      site: ClevelandClinicCareers
+      type: hospital
+      name: Cleveland Clinic
+    - tenant: usc
+      region: wd5
+      site: ExternalKeckUSCCareers
+      type: hospital
+      name: Keck Medicine of USC
+    - tenant: kansashealthsystem
+      region: wd1
+      site: careers
+      type: hospital
+      name: University of Kansas Health System
+    - tenant: roswellpark
+      region: wd5
+      site: ExternalCareers
+      type: hospital
+      name: Roswell Park Comprehensive Cancer Center
     - tenant: nvidia
       region: wd5
       site: NVIDIAExternalCareerSite
@@ -417,3 +815,235 @@ sources:
       site: Search
       type: for_profit
       name: KLA
+    - tenant: citi
+      region: wd5
+      site: '2'
+      type: for_profit
+      name: Citi
+    - tenant: lucyrx
+      region: wd503
+      site: LucyRX
+      type: for_profit
+      name: LucyRx
+    - tenant: coxhealth
+      region: wd5
+      site: CoxHealth_External
+      type: for_profit
+      name: CoxHealth
+    - tenant: acs
+      region: wd5
+      site: ACSCareers
+      type: nonprofit
+      name: American Cancer Society
+    - tenant: blackrock
+      region: wd1
+      site: BlackRock_Professional
+      type: for_profit
+      name: BlackRock
+    - tenant: dealertire
+      region: wd5
+      site: DealerTireLLC-Careers
+      type: for_profit
+      name: Dealer Tire
+    - tenant: fox
+      region: wd1
+      site: Domestic
+      type: for_profit
+      name: Fox Corporation
+    - tenant: gartner
+      region: wd5
+      site: EXT
+      type: for_profit
+      name: Gartner
+    - tenant: gladstone
+      region: wd503
+      site: careers
+      type: nonprofit
+      name: Gladstone Institutes
+    - tenant: massgeneralbrigham
+      region: wd1
+      site: MGBExternal
+      type: for_profit
+      name: Mass General Brigham
+    - tenant: micron
+      region: wd1
+      site: External
+      type: for_profit
+      name: Micron Technology
+    - tenant: motorolasolutions
+      region: wd5
+      site: Careers
+      type: for_profit
+      name: Motorola Solutions
+    - tenant: rb
+      region: wd5
+      site: FRS
+      type: government
+      name: Federal Reserve Bank of Cleveland
+    - tenant: rbi
+      region: wd3
+      site: RBI_External_Career_Site
+      type: for_profit
+      name: Restaurant Brands International
+    - tenant: themutualgroup
+      region: wd108
+      site: TMG
+      type: for_profit
+      name: The Mutual Group
+    - tenant: unitytech
+      region: wd1
+      site: Unity
+      type: for_profit
+      name: Unity
+    - tenant: unum
+      region: wd1
+      site: External
+      type: for_profit
+      name: Unum
+    - tenant: upenn
+      region: wd1
+      site: PSOM
+      type: university
+      name: University of Pennsylvania
+    - tenant: warnerbros
+      region: wd5
+      site: global
+      type: for_profit
+      name: Warner Bros. Discovery
+    - tenant: wgu
+      region: wd5
+      site: External
+      type: university
+      name: Western Governors University
+    - tenant: ms
+      region: wd5
+      site: External
+      type: for_profit
+      name: Morgan Stanley
+    - tenant: wustl
+      region: wd1
+      site: External
+      type: university
+      name: Washington University in St. Louis
+  smartrecruiters:
+    companies:
+    - token: Wish
+      type: for_profit
+    - token: FederatoTechnologies
+      type: for_profit
+    - token: Brilent
+      type: for_profit
+    - token: WesternDigital
+      type: for_profit
+    - token: AbbVie
+      type: for_profit
+    - token: Versant3
+      type: for_profit
+  workable:
+    accounts:
+    - token: rokt
+      type: for_profit
+    - token: writesonic
+      type: for_profit
+    - token: seeq
+      type: for_profit
+    - token: atria-health
+      type: for_profit
+    - token: poly-ai
+      type: for_profit
+    - token: govx
+      type: for_profit
+    - token: bask-health-1
+      type: for_profit
+  recruitee:
+    companies:
+    - token: duckduckgo
+      type: for_profit
+    - token: deephealth
+      type: for_profit
+    - token: curotec
+      type: for_profit
+    - token: trafilea
+      type: for_profit
+    - token: aikidosecurity
+      type: for_profit
+    - token: resourcefultalentgroup
+      type: for_profit
+    - token: viderity
+      type: for_profit
+  trakstar_hire:
+    companies:
+    - token: terrapower
+      type: for_profit
+    - token: registrarcorp
+      type: for_profit
+    - token: bonaventureseniorliving
+      type: for_profit
+    - token: appliedavionics
+      type: for_profit
+    - token: finario
+      type: for_profit
+    - token: moengage
+      type: for_profit
+    - token: whatfix101
+      type: for_profit
+    - token: stax
+      type: for_profit
+    - token: regenified
+      type: for_profit
+    - token: vikingcruises
+      type: for_profit
+    - token: aprco
+      type: for_profit
+    - token: ascellatech
+      type: for_profit
+  polymer:
+    companies:
+    - token: leland
+      type: for_profit
+    - token: voiceops
+      type: for_profit
+    - token: levellr
+      type: for_profit
+    - token: eli
+      type: for_profit
+  breezy:
+    companies:
+    - token: vagaro
+      type: for_profit
+    - token: bear-robotics
+      type: for_profit
+    - token: joincitizen
+      type: for_profit
+    - token: centrl
+      type: for_profit
+    - token: veta-virtual-inc
+      type: for_profit
+    - token: themis-insight
+      type: for_profit
+    - token: shuvel
+      type: for_profit
+    - token: continued
+      type: for_profit
+    - token: polco
+      type: for_profit
+    - token: nuview
+      type: for_profit
+  teamtailor:
+    companies:
+    - token: tixtrack
+      type: for_profit
+    - token: empower.na
+      type: for_profit
+    - token: thaia.na
+      type: for_profit
+    - token: playbypoint.na
+      type: for_profit
+    - token: usgnorthamerica
+      type: for_profit
+    - token: hatchglobalsearch.na
+      type: for_profit
+    - token: globalops.na
+      type: for_profit
+    - token: positivelypartners
+      type: for_profit

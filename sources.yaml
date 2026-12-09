@@ -1,6 +1,11 @@
 sources:
   adzuna:
-    enabled: true
+    enabled: false           # 2026-09-20, by explicit user direction: turned off by
+                              # default. Third-party aggregator, not a direct employer
+                              # ATS/careers page — was also feeding /api/companies/discover
+                              # (mines new Greenhouse/Lever/Ashby companies out of
+                              # aggregator hits) — that discovery path goes quiet too with
+                              # this off. Re-enable if that tradeoff isn't wanted.
     app_id: ${ADZUNA_APP_ID}
     app_key: ${ADZUNA_APP_KEY}
     countries: [us]          # JobScout is US-only
@@ -19,22 +24,29 @@ sources:
                              # are dropped in the adapter before any enrichment spend.
 
   remotive:
-    enabled: true            # free public API, no key, remote tech jobs
+    enabled: false           # 2026-09-20, by explicit user direction: turned off by
+                              # default. Third-party job-board aggregator, not a direct
+                              # employer ATS/careers page — every job it ingests spends
+                              # embed budget on a listing the user doesn't want ranked
+                              # alongside direct-source postings. Re-enable if wanted back.
 
   arbeitnow:
-    enabled: true            # free public API, no key
+    enabled: false           # same call as remotive above — aggregator, not direct.
 
   jobicy:
-    enabled: true            # free public API, no key, remote jobs
+    enabled: false           # same call as remotive above — aggregator, not direct.
 
   remoteok:
-    enabled: true            # free public API, no key (attribution via job URL)
+    enabled: false           # same call as remotive above — aggregator, not direct.
+                              # (Not explicitly named by the user, but the same category
+                              # as the ones they did name — flagged in case they want it
+                              # kept on.)
 
   workingnomads:
-    enabled: true            # free public API, no key, remote jobs
+    enabled: false           # same call as remotive above — aggregator, not direct.
 
   themuse:
-    enabled: true            # free public API, optional key
+    enabled: false           # same call as remotive above — aggregator, not direct.
 
   greenhouse:
     enabled: true            # public per-company board API, no key
@@ -180,6 +192,42 @@ sources:
       - {token: kravet, type: for_profit, size: "201-500"}
       - {token: nucsai, type: for_profit, size: "1-50"}
 
+  breezy:
+    enabled: true            # public Breezy HR job-board JSON feed, no key; per-company boards
+    # Each company: Breezy subdomain (from {slug}.breezy.hr) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.breezy.hr job-posting URL, auto-detected and live-verified)
+    # or /api/companies/discover once real Breezy-hosted employers are found.
+    companies: []
+
+  teamtailor:
+    enabled: true            # public Teamtailor JSON Feed, no key; per-company boards
+    # Each company: Teamtailor subdomain (from {slug}.teamtailor.com) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.teamtailor.com job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  personio:
+    enabled: true            # public Personio XML job feed, no key; per-company boards
+    # Each company: Personio subdomain (from {slug}.jobs.personio.de) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.jobs.personio.de job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  trakstar_hire:
+    enabled: true            # public Trakstar Hire (formerly Recruiterbox) JSON feed, no key
+    # Each company: Trakstar Hire client_name (from {slug}.hire.trakstar.com) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://{slug}.hire.trakstar.com job-posting URL, auto-detected and live-verified).
+    companies: []
+
+  polymer:
+    enabled: true            # public Polymer job-board API, no key; per-org boards
+    # Each company: Polymer org slug (from jobs.polymer.co/{slug}) + employer_type.
+    # No companies seeded yet — add via "Add company to watch" (paste a
+    # https://jobs.polymer.co/{slug} job-posting URL, auto-detected and live-verified).
+    companies: []
+
   smartrecruiters:
     enabled: true            # public SmartRecruiters Posting API; reaches bigger firms
     fetch_descriptions: true # one extra request per job for the full description
@@ -192,10 +240,15 @@ sources:
       - {token: nearmap, type: for_profit}
 
   himalayas:
-    enabled: true            # public JSON API, no key required, full descriptions
+    enabled: false           # 2026-09-20, by explicit user direction: turned off by
+                              # default. Third-party aggregator, not a direct employer
+                              # ATS/careers page. Re-enable if wanted back.
 
   rss:
-    enabled: true
+    enabled: false           # same call as himalayas above (WeWorkRemotely feeds are
+                              # also third-party aggregation, not a direct ATS/careers
+                              # page). Not explicitly named by the user, but the same
+                              # category — flagged in case they want it kept on.
     feeds:
       - url: https://weworkremotely.com/categories/remote-programming-jobs.rss
         type: for_profit

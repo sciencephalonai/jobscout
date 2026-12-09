@@ -22,7 +22,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, keyword_title_match
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ class TheMuseAdapter:
         if results_wanted <= 0:
             return
 
-        keyword_filter = " ".join(k.strip() for k in keywords if k.strip()).lower()
+        keyword_filter = ", ".join(k.strip() for k in keywords if k.strip())  # logging only
 
         # Optional API key (raises rate limit). Imported lazily so a missing
         # config attribute never breaks the adapter.
@@ -168,11 +168,10 @@ class TheMuseAdapter:
                 if total_yielded >= results_wanted:
                     break
 
-                # Client-side keyword filter against the title.
-                if keyword_filter:
-                    title = str(result.get("name") or "").lower()
-                    if keyword_filter not in title:
-                        continue
+                # Client-side keyword filter against the title (ANY keyword).
+                title = str(result.get("name") or "")
+                if not keyword_title_match(title, keywords):
+                    continue
 
                 # since filter.
                 if since_aware is not None:

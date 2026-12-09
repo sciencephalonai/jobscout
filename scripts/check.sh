@@ -20,10 +20,17 @@ echo "== ruff =="
 echo "== mypy =="
 "$PY" -m mypy backend/jobscout
 
+echo "== api-docs drift =="
+"$PY" scripts/check_api_docs.py
+
 echo "== pytest =="       # from repo root so sources.yaml (CWD-relative) resolves
 "$PY" -m pytest backend/tests -q
 
 echo "== frontend: tsc + vite build =="
-( cd frontend && npx tsc --noEmit && npx vite build )
+# Call the local binaries directly, NOT via `npx`: `npx` in this non-interactive
+# subshell (under `set -euo pipefail`) intermittently hangs on its
+# package-resolution / update check with no output. The .bin symlinks are always
+# present when node_modules is installed.
+( cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build )
 
 echo "== all checks passed =="

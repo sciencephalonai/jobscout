@@ -9,6 +9,7 @@ invents its own dicts.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -204,7 +205,8 @@ class Company(BaseModel):
     slug: str
     ats: Literal[
         "greenhouse", "lever", "ashby", "workday", "workable", "rippling",
-        "recruitee", "smartrecruiters", "none",
+        "recruitee", "smartrecruiters", "breezy", "teamtailor", "personio",
+        "trakstar_hire", "polymer", "none",
     ] = "none"
     name: str
     careers_url: str | None = None
@@ -220,6 +222,39 @@ class Company(BaseModel):
     region: str | None = None                # Workday datacenter (wd1/wd5/…) — null for slug ATS
     site: str | None = None                  # Workday career-site path — null for slug ATS
 
+    # NOTE: network-safety validation of slug/region/site (they feed an
+    # outbound Workday host/path) is NOT a model validator — this model is
+    # rebuilt from every DuckDB row on read (`_row_to_company`), and a legacy
+    # row with an unexpected char would then crash `list_companies()` / the
+    # whole refresh on hydration. Validation lives at the actual trust
+    # boundary instead: `validate_company_network_safety()` below, called from
+    # `POST /api/companies` (the user-facing add-company path).
+
+
+def validate_company_network_safety(c: Company) -> str | None:
+    """Return an error string if this company's slug/region/site would break
+    out of their intended position in an outbound request, else None.
+
+    Call at the user-input boundary only (POST /api/companies) — NOT on the
+    model or the DB-read path. For Workday, ``slug`` is the tenant and
+    ``region`` the datacenter, both concatenated straight into the request
+    HOST (``f"{slug}.{region}.myworkdayjobs.com"``); ``site`` goes into the
+    request PATH. Other ATS use ``slug`` only in a URL path (Greenhouse's
+    ``job-boards.greenhouse.io/{slug}``) where a dot is a legitimate slug
+    char (a live registered company's Greenhouse slug is literally
+    "super.com"), so a dot is allowed there — but ``/?#`` never are.
+    """
+    host_ok = r"[A-Za-z0-9-]+"
+    if c.region is not None and not re.fullmatch(host_ok, c.region):
+        return "region must be letters/digits/hyphens only (it builds an outbound request host)"
+    if c.site is not None and re.search(r"[/?#]", c.site):
+        return "site must not contain '/', '?', or '#' (it goes into a request path)"
+    if c.ats == "workday" and not re.fullmatch(host_ok, c.slug):
+        return "Workday slug (tenant) must be letters/digits/hyphens only (it builds an outbound request host)"
+    if re.search(r"[/?#]", c.slug):
+        return "slug must not contain '/', '?', or '#' (it goes into a request path)"
+    return None
+
 
 class RunLog(BaseModel):
     """Audit log entry for a single ingest/enrichment run."""
@@ -233,6 +268,8 @@ class RunLog(BaseModel):
     count_seen: int = 0
     count_filtered: int = 0
     count_closed: int = 0
+    count_skipped_fuzzy: int = 0
+    count_skipped_denylist: int = 0
     error: str | None = None
     status: Literal["running", "done", "failed"] = "running"
 
@@ -352,6 +389,26 @@ class ResumeSection(BaseModel):
     heading: str
     content: str
 
+class Connection(BaseModel):
+    """One row from a LinkedIn "Connections.csv" export (jobleft-inspired
+    slice — its README: "Import the Connections.csv that LinkedIn lets you
+    download. See who you know at each company").
+
+    Deliberately narrow: LinkedIn's export also carries each connection's
+    profile URL and email address, both real PII with no use here (this
+    tool only needs company + a name/title to surface "you know someone at
+    X" — nothing is ever contacted or messaged by this tool, matching
+    jobleft's own "nothing is sent by the app" privacy stance). Those two
+    columns are read from the CSV during import and immediately discarded,
+    never reaching this model or the database.
+    """
+
+    name: str
+    company: str
+    position: str | None = None
+    connected_on: str | None = None            # LinkedIn's own free-text date column
+
+
 class ResumeRecord(BaseModel):
     """One uploaded resume in a profile's library.
 
@@ -435,6 +492,15 @@ class UserProfile(BaseModel):
     remote_preference: Literal["remote", "hybrid", "onsite", "any"] = "any"
     countries: list[str] = ["us"]            # generic — not hardcoded to the US
     prefer_cap_exempt: bool = False          # sort weight, not a hard filter
+    # jobleft-inspired slice (packages/match/src/score.ts::evaluateDealBreakers,
+    # its `minAnnualPayUsd` preference): a pay floor, USD/year. None = no
+    # preference (today's default for every existing profile — backward
+    # compatible, no migration needed). Read by verdict.py's new pay check;
+    # a job whose max pay is stated and below this floor gets a red flag
+    # (matches this codebase's flag-not-reject-on-uncertainty philosophy —
+    # jobleft hard-blocks; JobScout doesn't hard-reject on pay because salary
+    # fields are frequently missing/unreliable in scraped postings).
+    min_annual_pay_usd: int | None = None
     skills: list[str] = []                   # from resume; powers fit score + keyword-gap
     interests: list[str] = []
     # Personal deep-match steering (rendered into the deep-match LLM prompt;
@@ -442,6 +508,12 @@ class UserProfile(BaseModel):
     avoid_role_types: list[str] = []     # e.g. "pure BI/reporting/dashboards work"
     avoid_domains: list[str] = []        # e.g. "healthcare billing systems"                # user-backed domains/topics; soft retrieval signal
     excluded_companies: list[str] = []
+    # jobleft-inspired slice: imported once via CSV upload (see
+    # /api/profiles/{id}/connections/import), read by connections_at_company()
+    # in verdict.py. Not wired into scoring — a referral is a "go message this
+    # person" signal for the human, not a ranking input a deterministic scorer
+    # should silently weight.
+    connections: list[Connection] = []
     # The full extracted source text is the editable, canonical matching record.
     # It is deliberately not a derived summary, so no resume evidence is lost
     # between upload, profile edits, semantic matching, and deep matching.

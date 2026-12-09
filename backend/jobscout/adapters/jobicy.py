@@ -22,7 +22,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, paginate_by_query
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +105,31 @@ class JobicyAdapter:
         if results_wanted <= 0:
             return
 
-        tag = " ".join(k.strip() for k in keywords if k.strip()) or None
+        clean_keywords = [k.strip() for k in keywords if k.strip()]
+        tags: list[str | None] = list(clean_keywords) if clean_keywords else [None]
 
+        # One real query per role-type tag instead of joining every keyword
+        # into a single ``tag`` value the API was never designed to AND
+        # together. Sequential (see AdzunaAdapter for why not threaded):
+        # CompliantHttpClient's per-domain rate limiter is not thread-safe.
+        since_aware: datetime | None = None
+        if since is not None:
+            since_aware = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
+
+        yield from paginate_by_query(
+            tags,
+            lambda tag, remaining: self._search_one_tag(tag, remaining, since_aware, http),
+            results_wanted,
+        )
+
+    def _search_one_tag(
+        self,
+        tag: str | None,
+        results_wanted: int,
+        since_aware: datetime | None,
+        http: CompliantHttpClient,
+    ) -> Iterator[tuple[dict, str | None]]:
+        """Run one Jobicy query for a single tag, yielding (normalised, raw_id)."""
         params: dict = {"count": min(results_wanted, _MAX_COUNT), "tag": tag}
 
         try:
@@ -133,15 +156,13 @@ class JobicyAdapter:
             log.debug("Jobicy returned no jobs for tag=%r", tag)
             return
 
-        since_aware: datetime | None = None
-        if since is not None:
-            since_aware = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
-
-        total_yielded = 0
+        # Yield every job in this one already-fetched response — do NOT stop at
+        # results_wanted here: paginate_by_query owns the (post-dedup) total
+        # stop, and capping raw yields here made overlapping terms under-deliver
+        # (uniques deeper in this same response would never surface).
+        # `results_wanted` still bounds the request via `count` above.
+        yielded = 0
         for job in jobs:
-            if total_yielded >= results_wanted:
-                break
-
             if since_aware is not None:
                 published = _parse_pub_date(job.get("pubDate"))
                 if published is not None and published < since_aware:
@@ -149,13 +170,13 @@ class JobicyAdapter:
 
             normalised = _normalise(job)
             if normalised is not None:
-                yield normalised
-                total_yielded += 1
+                yield normalised, job.get("id")
+                yielded += 1
 
         log.debug(
             "Jobicy tag=%r: yielded %d jobs (of %d returned)",
             tag,
-            total_yielded,
+            yielded,
             len(jobs),
         )
 

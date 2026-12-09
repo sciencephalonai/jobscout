@@ -64,7 +64,7 @@ cp env.example .env        # the app reads ".env" (with the dot)
 docker-compose up -d
 
 # 4. Backend (from repo root — sources.yaml is resolved from the CWD)
-uvicorn backend.jobscout.api.main:app --reload      # http://localhost:8000  (docs at /docs)
+uvicorn backend.jobscout.api.main:app --reload      # http://localhost:8001  (Swagger at /docs)
 
 # 5. Frontend (second terminal)
 cd frontend && npm install && npm run dev            # http://localhost:5173
@@ -197,6 +197,6 @@ H-1B flags). See [docs/sources.md](docs/sources.md).
 - [docs/user-guide.md](docs/user-guide.md) — end-to-end how-to.
 - [docs/architecture.md](docs/architecture.md) — system + pipeline diagrams.
 - [docs/data-and-storage.md](docs/data-and-storage.md) — where everything is stored.
-- [docs/api.md](docs/api.md) — every REST endpoint.
+- [docs/api-notes.md](docs/api-notes.md) — API design notes (endpoint reference is the live Swagger UI at `/docs`).
 - [docs/sources.md](docs/sources.md) — the 18 adapters + discovery + compliance.
 - [docs/configuration.md](docs/configuration.md) — `.env`, `sources.yaml`, scheduler, budgets.

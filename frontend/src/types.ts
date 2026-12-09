@@ -80,7 +80,12 @@ export interface Profile {
   remote_preference: 'remote' | 'hybrid' | 'onsite' | 'any'
   countries: string[]
   prefer_cap_exempt: boolean
+  min_annual_pay_usd: number | null
   excluded_companies: string[]
+  // jobleft-inspired slice: imported via /api/profiles/{id}/connections/import
+  // (LinkedIn Connections.csv). Not used by scoring — a referral is
+  // information for the human, not a ranking input.
+  connections: { name: string; company: string; position: string | null; connected_on: string | null }[]
   // Deep-match steering: rendered into the deep-match LLM prompt (empty = no rules).
   avoid_role_types: string[]
   avoid_domains: string[]
@@ -387,6 +392,7 @@ export interface JobFilters {
   visa?: string[]
   date_range?: string
   source?: string[]
+  company?: string[]               // filter to one or more specific employer names
   company_size?: string[]
   category?: string[]
   employment_type?: string[]       // full_time|contract|part_time|internship|temporary
@@ -455,6 +461,8 @@ export interface SourceStatus {
   last_seen?: number | null
   last_filtered?: number | null
   last_closed?: number | null
+  last_skipped_fuzzy?: number | null
+  last_skipped_denylist?: number | null
   last_error: string | null
   total_ingested: number | null
 }

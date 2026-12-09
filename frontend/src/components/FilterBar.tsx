@@ -7,6 +7,7 @@ interface FilterBarProps {
   filters: JobFilters
   facets: JobsResponse['facets'] | undefined
   sourceOptions: string[]
+  companyOptions: string[]
   hasActiveProfile: boolean
   recommendationLocked?: boolean
   onFilterChange: (updates: Partial<JobFilters>) => void
@@ -415,6 +416,7 @@ export default function FilterBar({
   filters,
   facets,
   sourceOptions,
+  companyOptions,
   hasActiveProfile,
   recommendationLocked = false,
   onFilterChange,
@@ -455,12 +457,20 @@ export default function FilterBar({
     value: s,
   }))
 
+  // Same "keep selected value visible even if it'd otherwise disappear from
+  // the current result set" logic as Source above.
+  const companyOpts = Array.from(new Set([
+    ...companyOptions,
+    ...(filters.company ?? []),
+  ])).sort().map((c) => ({ label: c, value: c }))
+
   const hasActiveFilters =
     (filters.category?.length ?? 0) > 0 ||
     (filters.employment_type?.length ?? 0) > 0 ||
     !!filters.date_range ||
     (filters.remote?.length ?? 0) > 0 ||
     (filters.source?.length ?? 0) > 0 ||
+    (filters.company?.length ?? 0) > 0 ||
     (filters.company_size?.length ?? 0) > 0 ||
     (filters.exp?.length ?? 0) > 0 ||
     !!filters.exclude_no_sponsorship ||
@@ -516,6 +526,12 @@ export default function FilterBar({
         values={filters.remote}
         options={REMOTE_OPTIONS}
         onChange={(v) => onFilterChange({ remote: v })}
+      />
+      <MultiSelectPill
+        label="Company"
+        values={filters.company}
+        options={companyOpts}
+        onChange={(v) => onFilterChange({ company: v })}
       />
       <MultiSelectPill
         label="Experience"

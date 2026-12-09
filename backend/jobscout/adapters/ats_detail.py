@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 _GREENHOUSE = re.compile(r"^/(?P<board>[^/]+)/jobs/(?P<job_id>\d+)")
 # jobs.lever.co/{org}/{posting-uuid}
 _LEVER = re.compile(r"^/(?P<org>[^/]+)/(?P<posting>[0-9a-f-]{36})")
+# jobs.smartrecruiters.com/{company}/{posting_id}
+_SMARTRECRUITERS = re.compile(r"^/(?P<company>[^/]+)/(?P<posting_id>\d+)")
 # {tenant}.{region}.myworkdayjobs.com[/{locale}]/{site}/job/... — the locale
 # segment ("en-US") is optional; many boards (and the Simplify feed's URLs)
 # link straight to /{site}/job/....
@@ -42,11 +44,32 @@ def _json(resp: Any) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+# SmartRecruiters splits a posting into named sections instead of one blob.
+# The eligibility/requirements text (visa sponsorship, citizenship, clearance
+# walls) routinely lives in "qualifications", not "jobDescription" — reading
+# only jobDescription silently drops it. Order matches how a candidate reads
+# the actual posting page.
+_SR_SECTION_ORDER = (
+    "companyDescription", "jobDescription", "qualifications", "additionalInformation",
+)
+
+
+def join_smartrecruiters_sections(detail: dict) -> str:
+    """Concatenate every text section of a SmartRecruiters posting DETAIL response."""
+    sections = ((detail or {}).get("jobAd") or {}).get("sections") or {}
+    parts = [
+        text for key in _SR_SECTION_ORDER
+        if (text := (sections.get(key) or {}).get("text"))
+    ]
+    return "\n\n".join(parts)
+
+
 def fetch_ats_description(url: str, http: Any) -> str | None:
     """Return the job description behind *url* when the host is a known ATS.
 
-    Supported: Greenhouse boards, Lever postings, Workday CXS. Anything else
-    (or any failure) → ``None``; callers treat the description as optional.
+    Supported: Greenhouse boards, Lever postings, Workday CXS, SmartRecruiters
+    postings. Anything else (or any failure) → ``None``; callers treat the
+    description as optional.
     """
     try:
         parsed = urlparse((url or "").strip())
@@ -76,6 +99,18 @@ def fetch_ats_description(url: str, http: Any) -> str | None:
                 api_source=True,
             ))
             desc = (data or {}).get("description") or (data or {}).get("descriptionPlain")
+            return html.unescape(desc) if desc else None
+
+        if host == "jobs.smartrecruiters.com":
+            m = _SMARTRECRUITERS.match(path)
+            if not m:
+                return None
+            data = _json(http.get(
+                f"https://api.smartrecruiters.com/v1/companies/{m['company']}"
+                f"/postings/{m['posting_id']}",
+                api_source=True,
+            ))
+            desc = join_smartrecruiters_sections(data or {})
             return html.unescape(desc) if desc else None
 
         hm = _WORKDAY_HOST.match(host)

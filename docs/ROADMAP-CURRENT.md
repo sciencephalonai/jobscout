@@ -104,6 +104,16 @@ setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unch
 > don't fit PostgREST; (b) the store swaps the *connection*, not the method bodies, so one copy of the
 > SQL stays guarded by the existing tests; (c) **no RLS** — app-level tenancy (`owned_profile`) is
 > already leak-proof; (d) DuckDB kept as the local/test fallback (not deleted).
+## Round 5 (reliability: shared rate limiter, cross-source fuzzy dedup) — 2026-09-08
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **Per-company refresh (UI + API)**: `POST /api/companies/refresh` takes an optional `companies` list (slug or name, case-insensitive) to refresh one/a-few employers instead of the whole watchlist; Companies tab gained a checkbox per row + "select all" + a bulk "Refresh selected (N)" bar + a per-row "Refresh" button | ✅ done |
+| 2 | **Workday 429 storm — root cause fixed**: `CompliantHttpClient`'s per-domain pacing was instance-scoped, so parallel Workday-tenant workers and parallel LLM-enrichment workers (`ENRICH_WORKERS`) each paced themselves to the limit independently against the same domain, letting N workers land N requests in one window. Pacing state (+ a new streak-based cooldown: 2 consecutive 429/503s on a domain → 60 s cooldown for every caller) is now class-level/shared, lock-protected. Code-review (Standards+Spec axes) caught a second half of the same bug: the retry loop's own per-attempt backoff (2s→8s→32s) never re-checked the shared cooldown mid-retry, so a thread already backing off from its own 429 could still land one more request during the exact burst the cooldown exists to suppress — fixed (`_cooldown_remaining`, backoff now `max(jitter, cooldown_remaining)`). Web research (industry practice for thread-safe per-domain limiters) confirmed the design and surfaced one more real gap: no jitter on the fixed backoff schedule meant several threads that 429'd in the same instant would all retry in the same instant again — added full jitter (`random.uniform(0, backoff_secs)`) on top of the cooldown floor. 6 new tests (`test_http_rate_limit.py`) | ✅ done |
+| 3 | **Cross-source fuzzy job dedup**: `query_service._dedupe_jobs` already grouped exact normalized company+title (`also_on`/`duplicate_count`, wired into `JobCard`'s "+N" badge) — upgraded title matching to a fuzzy ratio (`difflib`, 0.90 threshold, matching `skills.py`'s existing convention) within an exact-matched company, so phrasing variants across sources ("Sr." vs "Senior") collapse too. Company match stays exact (never fuzzy) so two real companies never merge. 2 new tests | ✅ done |
+| 5 | **Dedup DoS-hardening**: `SequenceMatcher.ratio()` is worst-case O(n·m) in string length; `Job.title` has no `max_length` and comes from scraped sources this process doesn't control, so a pathological title could make one dedupe pass expensive. Capped the fuzzy-compare length (`_TITLE_FUZZY_COMPARE_CAP = 200`) — no real job title is remotely this long, so no behavior change for real data | ✅ done |
+| 4 | **Audited apply-tracking / resume match-scoring / in-app new-match notifications** — all three were already fully built end-to-end (`user_job_state` + `/api/profiles/{id}/job-state`, `deep_match.py` + `/api/deep-match`, `SavedSearch.new_count` + `TopNav`'s aggregate badge). No rebuild needed; corrected an earlier session recommendation that suggested building these from scratch | ✅ done |
+| 6 | **Multi-lens review of Round 5 (6 parallel lenses: bug hunt, fixes-needed, updates/upgrades, optimization, SRE, QA) — found and fixed 2 real bugs the earlier code-review + council pass missed**: (a) the cooldown-remaining formula wrongly re-subtracted `elapsed` from a value already relative to `now` (`cooldown_until - now + delay - elapsed` instead of two independent floors `max(delay - elapsed, cooldown_until - now)`) — could compute `sleep_for=0` despite tens of seconds of active cooldown, once `elapsed` grew past `delay` (e.g. a worker asleep through its own multi-second backoff); (b) `httpx.RequestError` (timeouts/connection errors) never fed the shared streak/cooldown — only actual 429/503 *responses* did, so a domain failing by timeout instead of by 429 never triggered the cooldown that exists for exactly that overload scenario. Also closed a length-cap bypass (the `==` fast-path in title clustering ran on uncapped strings) and added a real multi-threaded race test (`threading.Barrier`) — the existing tests only proved sequential correctness, not the actual concurrent race the slot-reservation logic exists to close. 5 new tests | ✅ done |
 
 ### Deliberate won't-do (with reasons)
 - **User-level "For You" (union across all profiles)** — ❌ dropped. The recommended model is **one
@@ -131,6 +141,172 @@ setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unch
 - **Postgres migration** — ❌ not now. DuckDB (embedded, single-writer) is right for the single local
   user; a real multi-user deployment moves the relational store to Postgres. Documented, not built.
 
+## Round 6 (resolve every open Round 5 multi-lens finding + the API-docs council verdict) — 2026-09-10
+
+Planned with `/wayfinder` (map: `docs/ROUND6-PLAN.md`); design forks decided by `/llm-council`;
+`/multi-lens-review` + `/code-review` after each sprint and once more on the whole diff.
+
+| Sprint | Item | Status |
+|--------|------|--------|
+| A | **Refresh-pipeline reliability**: budget early-stop restored under parallel fetch (embed-free lifecycle bookkeeping split out of the budget `break`; bounded generator drain in `_fetch_ats` via `raw_cap = max(budget*4, 200)` + `_FETCH_ATS_DEADLINE_S` wall-clock cap; stalest-first watchlist ordering so a budget-limited refresh rotates coverage; `partial`-fetch flag gates `touch_company` so a truncated board can't starve the tail). Batch-embed blast radius contained: non-quota `embed_jobs_batch` failure now falls back to per-job embed, dropping only the job(s) that raise, with `job_id`+title logged; per-job loop aborts after `_PER_JOB_FALLBACK_ABORT = 5` consecutive failures (provider outage ≠ one bad job); quota path still aborts the whole run. Company network-safety validation moved off the Pydantic model (it fired on every DuckDB-row hydration and could crash `list_companies()`/refresh on a legacy row) into `validate_company_network_safety()`, called at the `POST /api/companies` boundary **and** as defence-in-depth in `_refresh_watchlist` before any slug/region/site drives an outbound host/path (both ATS branches). ~10 accumulated ruff/mypy fixes cleared. | ✅ done |
+| B | **Concurrency test coverage** for the parallelism shipped in Round 5: Workday multi-tenant path (`threading.Barrier` proves real concurrency, per-tenant `CompliantHttpClient.close()` once each, one failing tenant isolated not fatal, `results_wanted` cap across interleaved futures); parallel enrichment (out-of-order completion never cross-applies, results attributed by `id(job)` not the collision-prone `job_id` hash, `_EMBED_BATCH_SIZE` boundary N-1/N/N+5). `_EMBED_BATCH_SIZE` hoisted to one module constant. | ✅ done |
+| C | **Accessibility (WCAG 2.2 AA)** on `CompaniesPanel` + `AddToWatchlistModal`: every async status surface is a persistent `role="status"`/`aria-live` container (mounting text into a fresh live region doesn't reliably announce); focus captured on modal mount + restored to opener on unmount + Escape handler; Discover panel `aria-expanded`/`aria-controls` + focus moves in on open and back to trigger on close; select-all uses the DOM `.indeterminate` prop (not the disallowed `aria-checked="mixed"` on a native checkbox); the WCAG-2.2.1-violating `setTimeout(onClose, 1400)` modal auto-close removed (banner stays, Cancel relabels to "Close" and takes focus). | ✅ done |
+| D | **API-docs restructure** (Round 5 council verdict — the hand-maintained 125-line `docs/api.md` endpoint table drifted): `api.md` → 18-line pointer to Swagger `/docs`; cross-cutting rationale only (auth model, cost/quota, route ordering, lifecycle) → new `docs/api-notes.md` (51 lines, no endpoint table); every route given a WHY-where-non-obvious docstring; new `scripts/check_api_docs.py` fails the build if either doc names an `/api/...` path the app no longer serves (side-effect-free app import, path-param normalised, whitespace collapsed), wired into `scripts/check.sh`. | ✅ done |
+| E | **Adapter de-duplication**: the identical per-keyword fetch-dedup-stop loop in `adzuna.py` / `jobicy.py` / `remotive.py` extracted to `adapters/base.py::paginate_by_query`. Fixed a pre-existing under-delivery bug surfaced by the extraction — the inner `_search_one_*` capped raw yields at `results_wanted`, so uniques deeper in an already-fetched single-request response never surfaced on overlapping terms (fixed for jobicy + remotive; adzuna's `results_wanted` bounds real API pagination so left as-is). `ACADEMIC_TIER1_TITLES` FE/BE drift now caught by a cross-check test rather than a new endpoint. | ✅ done |
+| F | **Whole-effort final round**: `/code-review` (Standards + Spec) + `/multi-lens-review` (bug-hunt, fixes-needed, updates, optimization, SRE) + `/llm-council` on the entire ~48-file diff. Found + fixed 4 cross-sprint bugs — partial-fetch starvation inversion (`touch_company` was still called on a truncated board), unbounded Phase-2 enrichment room, false-green completion log, flapping-provider per-job-fallback gap — plus the `_refresh_watchlist` defence-in-depth check extended from the workday-only branch to all ATS. **Also root-caused the `scripts/check.sh` "hang after pytest"** (earlier hand-waved as a shell quirk — that was wrong): the `client` test fixture's empty in-memory DB always looked "first-run", so with a `GOOGLE_API_KEY` in the env every such test spawned `api/main._seed_worker` → real `_run_ingestion` → a non-daemon `ThreadPoolExecutor` of live ATS adapters parked in the rate-limiter's `time.sleep`, blocking interpreter exit. Fixed in `backend/tests/conftest.py`: autouse `_no_first_run_seed` (forces `seed_on_first_run=False`) + autouse `_block_real_network` (any test hitting the real network now fails loudly by name). `scripts/check.sh` now completes clean end to end (~1s exit after "612 passed", was: never); 612 backend tests green; ruff / mypy / `tsc --noEmit` / `vite build` / api-docs-drift green. | ✅ done |
+
+### Round 6 backlog (found, deliberately not fixed)
+- ~~`_flush_pending` / `_flush_pending_embeds` are ~60-line near-duplicates~~ — **RESOLVED, Round 8
+  Sprint 1.**
+- ~~`_careers_url` is duplicated~~ — **RESOLVED, Round 8 Sprint 2.**
+- **Prod: first-run seed shutdown blast radius** — **partially addressed, Round 8 Sprint 3**: shutdown
+  mid-seed now logs a warning instead of silently delaying; the underlying non-daemon
+  `ThreadPoolExecutor`-inside-a-daemon-thread structure is unchanged (real cancellation plumbing was
+  judged disproportionate for a bounded, rare delay — see Round 8 notes). Still open if it ever becomes
+  a real (not theoretical) pain.
+
+### Handover / PR-split recommendation (Round 6)
+Round 6 sits on an **un-pushed local branch** — the maintainer opens PRs (`CONTRIBUTING.md`), the
+assistant does not. `/llm-council` (5 advisors) on PR-readiness converged:
+- **The code is ready; mergeability is the risk.** A/B/C/E are low-controversy (bug fixes, tests,
+  a11y, DRY). Hand them over.
+- **Split D out as its own PR** — it's a judgment call (delete the hand-written endpoint table + add
+  a build-breaking gate), not a fix; it deserves its own yes/no and its gate must land in the *same*
+  PR as the doc change it guards.
+- **Split A into three**: (1) ingestion reliability fixes, (2) the Company-validator move (carry the
+  legacy-row-hydration rationale), (3) the ~10 scattered ruff/mypy fixes.
+- **Dependency order**: E's `paginate_by_query` in `adapters/base.py` lands before B's adapter tests
+  that may lean on it.
+- **Map each of the 4 final-round cross-sprint fixes to the PR it belongs in** — a naive per-sprint
+  split orphans them.
+- **`scripts/check.sh` combined hang** — RESOLVED in the final round. It was a real test-fixture bug
+  (first-run seed thread spawning a non-daemon adapter pool that blocked interpreter exit), not the
+  shell/`eval` quirk it was first attributed to. Fixed in `backend/tests/conftest.py`; the script now
+  runs clean end to end. The PR carrying the `conftest.py` change should land before or with any PR
+  whose CI runs the full `check.sh`.
+
+## Round 7 (clear every advisory warning left in the `check.sh` build log) — 2026-09-10
+
+Planned with `/wayfinder` (`docs/ROUND7-PLAN.md`); each sprint reviewed with
+`/multi-lens-review` + `/code-review` + `/llm-council`, plus a whole-effort final
+round. Goal: every warning either fixed at source or formally rejected with a
+written decision + an auto-reopening trip-wire — no warning merely silenced.
+
+| Sprint | Item | Status |
+|--------|------|--------|
+| 1 · Frontend-Bundle-Composition-Audit-And-Chunk-Split | Bundle audit (`vite-bundle-visualizer`) → no accidental bloat, 165 kB gzip is ordinary. Added `build.rollupOptions.output.manualChunks` (function form; `react-vendor` / `query-vendor` / `sanitize`→`vendor` / `icons-vendor` / `vendor` fallback) → 6 chunks, largest 213 kB raw, total gzip unchanged, Vite's 500 kB advisory gone at source (limit NOT raised). Tried a per-icon `@phosphor-icons` barrel — measured zero effect, reverted. `React.lazy` route-splitting deliberately skipped (no heavy rarely-used view; opened-once app). | ✅ done |
+| 2 · Gemini-SDK-Upgrade-With-Embedding-Dimension-Lock | `google-genai` 2.16.0 → 2.22.0 (latest) + lock re-pin (`anyio`/`google-auth`/`websockets` transitive). The `_UnionGenericAlias` deprecation is still in 2.22.0 — genuinely upstream — so: scoped `filterwarnings` ignore + `docs/KNOWN_ADVISORIES.md` entry (hard deadline: Python 3.16) + a reverse-canary test that fails when upstream drops the import. **New embedding-dimension lock:** `embed.EMBED_DIM = 3072` + `EmbeddingDimensionError`; `_embed_batch` raises it on any off-width (incl. empty) vector — the Weaviate `Job` collection is `Vectorizer.none()` and dimension-pinned by its first write. Ingestion catches it to **stop the run** (before the per-job "bad description" fallback); the search path lets it propagate so For You can't silently degrade to deterministic ranking. | ✅ done |
+| 3 · Starlette-TestClient-httpx2-Adopt-Or-Document-Rejection | Facts: `httpx2` is real/released, silences the warning by mere presence (Starlette tries it first), pulls `httpx2` + `httpcore2` + `truststore`. Unanimous `/llm-council` verdict: **reject** — a 2nd HTTP + OS-trust-store TLS stack for a test-scaffolding-only string on a security-relevant project, zero functional gain; the app's own `CompliantHttpClient` never touches it. Scoped `filterwarnings` (category is `StarletteDeprecationWarning`, a `UserWarning` — not `DeprecationWarning`) + `KNOWN_ADVISORIES.md` section + a reverse-canary (subprocess `-W always` import) that fails when Starlette drops the `httpx` fallback. | ✅ done |
+| F · Whole-effort final round | `/code-review` + `/multi-lens-review` (bug-hunt / fixes-needed / updates / SRE) + `/llm-council` + `/wayfinder` on the full diff. Found + fixed: a **MEDIUM** bug — the `_run_ingestion` dimension-error branch didn't set the stop flag / clear `pending`, so on a real dimension break the flush loop re-entered per remaining raw (log-spam + repeated calls to a broken endpoint); the `_refresh_watchlist` sibling already handled it right (the un-deduped `_flush_pending*` pair — a Round 6 backlog item — is where they drifted). Also: empty-vector response now raises `EmbeddingDimensionError` not a bare `RuntimeError`; two ingestion catch comments aligned; the "same-width model swap not covered" caveat trimmed out of the raised error string (kept in the code comment); `KNOWN_ADVISORIES.md` no longer references the untracked planning doc; `_import_warnings` → `_import_stderr`; a stale duplicate S2-T2 ticket block removed from the plan. 622 tests green; **build log now has zero warnings** (no `warnings summary` section at all). | ✅ done |
+
+### Round 7 backlog / notes
+- **`_flush_pending` / `_flush_pending_embeds` dedup is now higher priority.** Round 7's F3 review found
+  a concrete drift bug (above) caused by hand-adding the same `except` branch to both copies. Still
+  deferred (risky refactor), but it's actively costing correctness now, not just maintainability.
+- **Same-width embedding-model swap is an accepted blind spot** — a different 3072-dim vector space
+  passes the length guard and degrades similarity silently. Documented in the `EMBED_DIM` comment;
+  catching it would need a stored model/space fingerprint. Out of scope.
+- **Review-cadence meta-finding (all ~4 Round 7 councils, independently):** per-task + per-sprint full
+  multi-agent review for advisory-warning cleanup on a solo pre-launch tool is disproportionate; a
+  `KNOWN_ADVISORIES.md` + reviews triggered by *risk* (diff size, blast radius, touching the
+  compliance-HTTP path or the vector index) would be the leaner equivalent. Recorded for **future**
+  rounds; Round 7 itself ran the full cadence per the standing directive.
+- **Handover:** Round 7 stacks on the same un-pushed branch as Rounds 5–6. Cleanly splittable as its
+  own PR (~10 files, +~250 lines); nothing in it depends on the Round 6 split ordering. The
+  `conftest.py` from Round 6 must still land first (it's what makes `check.sh` finish).
+
+## Round 8 (clear the debt/correctness backlog Rounds 6–7 deferred) — 2026-09-12
+
+Planned with `/wayfinder` (`docs/ROUND8-PLAN.md`); triggered by a stale-DuckDB-lock
+dev-server failure that also exposed an unrelated store-leak bug. Reviewed with
+`/multi-lens-review` + `/code-review` + `/llm-council` per sprint, plus an
+independent whole-round final pass once the platform's spend limit (which forced
+Sprint 1's review to be self-performed) cleared mid-round.
+
+| Sprint | Item | Status |
+|--------|------|--------|
+| 1 · Ingestion-Flush-Path-Deduplication | `_flush_pending` / `_flush_pending_embeds` (~60-line near-duplicates that caused Round 7's MEDIUM bug) merged into shared `_embed_and_upsert` + `_per_job_fallback_embed` in `ingestion_service.py`; both original functions are now ~12-line wrappers. `/llm-council` (3 advisors, unanimous) picked a bare-tuple return over a dataclass/enum ("nobody branches on *which* stop reason — don't build the enum"). Net ≈ −100 lines. 16 new/direct tests. | ✅ done |
+| 2 · Careers-URL-Builder-Unification | `services/registry.py` gains `careers_url_for(ats, slug, region=None, site=None)`, the union of two independently-hand-maintained copies that had drifted — **found a real bug in the process**: `api/main.py`'s copy used `careers.smartrecruiters.com`, not the adapter's actual `jobs.smartrecruiters.com`, and was missing `workable` entirely. `api/main.py` now imports the one implementation. 3 new tests, one per ATS cross-checked against each adapter's own base URL. | ✅ done |
+| 3 · App-Startup-Teardown-And-Dev-Lock-Robustness | `api/main.py`'s `lifespan()` rewritten: a failure opening the 2nd store now closes the 1st before re-raising (fixes the observed Weaviate `Con004` leak); a `duckdb.IOException` mentioning "lock" becomes an actionable `RuntimeError` naming the fix; shutdown mid-first-run-seed now logs instead of delaying silently. Seed-pool cancellation plumbing scoped down as disproportionate for a bounded, rare delay (see backlog). | ✅ done |
+| F · Whole-effort final round | Independent 2-agent review (bug-hunt+SRE, fixes-needed+code-review) across all 3 sprints together — genuine, not self-performed (the spend limit cleared mid-round). **Found + fixed 2 real MEDIUM bugs, both pre-existing and only now visible because Sprint 1/3 centralized the code they lived in**: (1) the batch-success and per-job upsert calls in the new shared embed/upsert path were unguarded — a single Weaviate/DuckDB write failure mid-batch left already-processed jobs stuck in `pending` to be silently re-embedded next flush, and in `_refresh_watchlist` could abort an entire multi-ATS refresh; now isolated (counted as a failure, never a stop). (2) the lifespan's `.close()` calls were bare — a close failure could mask the real startup error and skip closing the second store; new `_safe_close()` helper fixes both. 5 more tests. 640 tests green, all gates green. | ✅ done |
+
+### Round 8 notes
+- **The real lesson of this round**: de-duplication isn't just anti-drift insurance — putting two
+  copies of unguarded, unreviewed code in one place is what made the F-review able to find (and fix,
+  once) two bugs that had been sitting in both copies the whole time. Neither would have been worth a
+  standalone audit; centralizing made them visible for free.
+- **Scoped down, not skipped**: full process-level SIGTERM testing for the seed-shutdown case, and a
+  short run-note doc — both real tickets, both judged disproportionate to their (bounded, rare) risk
+  given the spend-limit constraint mid-round. Revisit if the seed-shutdown delay is ever reported as an
+  actual production pain, not just a theoretical one.
+- **Handover**: stacks on the same un-pushed branch as Rounds 5–7. `ingestion_service.py` is the
+  riskiest file touched (embed/upsert core) — recommend its own focused PR/review pass separate from
+  Sprints 2–3 (URL builder + lifespan), which are lower-risk and easily reviewed together.
+- **RESOLVED (post-round, 2026-09-12): the `:8000`/`:8001` hand-sync is gone.** `scripts/run.sh`
+  dynamically picks the backend port (prefers 8001, falls back to any free OS-assigned port if that's
+  taken; `JOBSCOUT_API_PORT` still overrides outright) and writes it to `frontend/.env.local` as
+  `VITE_API_PORT` (gitignored, dev-machine-local). `vite.config.ts` reads that for its proxy target
+  instead of a hardcoded number — one source of truth instead of two files each hand-typing the same
+  port and drifting apart, which is exactly what caused the recurring "UI loads with nothing working
+  behind it" failures. Verified end to end: happy path (8001 free) and the busy-port fallback both
+  exercised live, plus a `curl` through the Vite proxy to a real backend response. Weaviate's port
+  (`:8080`, a long-running Docker container, `docker ps` confirms `jobscout-weaviate-1`) is deliberately
+  left static — it's a stable background dependency the app connects OUT to, not the recurring
+  dev-server conflict, and there's no compose file in this repo to parametrize it through.
+- **New from per-sprint re-review**: `POST /api/companies` lets a Workday company be added with
+  `region`/`site` omitted; `careers_url_for` then silently guesses `wd1`/`External` with no signal it's
+  a guess, and `validate_company_network_safety` doesn't require them either. A real tenant on a
+  different datacenter/site gets a wrong (possibly 404) careers link with no error anywhere. Pre-existing
+  (Sprint 2 carried the same defaults forward, didn't introduce them); not fixed this round — flag it as
+  a required field in that endpoint's validation, or surface "guessed URL" in the response.
+
+## Round 9 (embed-budget waste reduction, ingestion instrumentation, live progress UI) — 2026-09-12
+
+Planned with `/wayfinder` (`docs/ROUND9-PLAN.md`), per the user's own explicit sequencing call:
+ship the assistant's own recommendations from a Round-8-era `/llm-council` first (Tranche A),
+defer the user's originally-suggested items (more sources, a paid embedding tier, a personalized
+re-ranker, real push notifications) to Round 10 once Tranche A produces real usage data (Tranche B).
+Reviewed with `/multi-lens-review` per sprint (Sprint 2's design question went to `/llm-council`
+instead, since it was a genuine judgment fork, not mechanical execution) plus a final whole-diff
+`/multi-lens-review` pass (the two core lenses not yet run this round, plus a standards check).
+
+| Sprint | Item | Status |
+|--------|------|--------|
+| 1 · Embed-Budget-And-Pre-Filter-Waste-Reduction | `embed_daily_budget` 500 → 900 (a deliberate 10% buffer under the real 1,000/day Gemini free-tier ceiling, not the full ceiling). New `WeaviateStore.find_by_company` + `_is_fuzzy_duplicate` catch cross-source reposts phrased differently (`compute_job_id` only catches an exact normalized match) BEFORE the embed call, in both `_run_ingestion` and `_refresh_watchlist`. New unconditional `_OBVIOUS_UNRELATED_TITLES` denylist (nursing/clinical/etc titles) for the no-profile ingestion path. Review (bug-hunt, fixes-needed) found and fixed 6 real issues: a fuzzy threshold safe for display-dedup (false positive = cosmetic) but unsafe for suppression (false positive = data loss) — "Senior Data Engineer" was colliding with "Senior Data Engineer II" — fixed with a separate, stricter suppression threshold; `find_by_company` matching CLOSED jobs, so a reopened role could be permanently suppressed — fixed with an `is_active` filter; a silently-swallowed exception; an unreachable profile carve-out; an ordering inconsistency between the two entry points; missing test coverage on the watchlist-refresh path. | ✅ done |
+| 2 · Ingestion-Pipeline-Cross-Source-Overlap | `/llm-council` (5 advisors) on whether/how to overlap enrich+embed across sources (currently serialized on the main thread despite fetch being parallel) — unanimous: **don't build it yet**. No telemetry proves the wall-clock deadline ever actually cuts a fetch short while embed budget sits unspent; all three sketched designs add real concurrency-correctness surface (thread-safe counters, budget-check races, priority-inversion risk) to the riskiest, most-hardened file in the repo, to fix a problem inferred from reading code, not measurement. Built the instrument instead of the fix: `_refresh_watchlist` now logs `deadline_while_budget_left` — True only when a per-ATS wall-clock deadline truncation happened AND embed budget was still unspent at run end. Implementation (S2-T2/T3/review) deferred, not cancelled — revisit once real usage shows the signal, or drop it if it never fires. | ⏭️ instrumented, not built |
+| 3 · Live-Ingestion-Progress-And-New-Jobs-Banner | Desktop sidebar's "Searching sources…" spinner replaced by `IngestProgressList`: a live per-source list (`/api/sources/status`, polled at 2s during a run) with new `count_skipped_fuzzy`/`count_skipped_denylist` columns threaded through `RunLog`/DuckDB so it shows "N new, M filtered" per source, not just a bare count. New `GET /api/jobs/count-since` (reusing the existing `_count_matches` the saved-search "new for me" badge already used) powers a "N new jobs — Show" banner on the Discover view, polled every 45s, never auto-swapping the list. Review found and fixed a real bug: `IngestProgressList` showed a source's STALE previous-run status during the current run, because the DB row was only written once an adapter's fetch finished, not when the run began — fixed by pre-creating every adapter's 'running' row before dispatch. Also fixed: 2 missing `aria-live` regions, a focus-loss bug when the banner's own click unmounts it, and a stale code comment. | ✅ done |
+| F · Whole-effort final round | `scripts/check.sh` green (654 tests). Final `/multi-lens-review` (updates/upgrades, optimization — not yet run this round) + a `CONTRIBUTING.md` standards pass, against the full diff. **Found and fixed a real, serious pre-existing bug this round's own polling made much worse**: `_count_matches` — used by BOTH the new count-since banner (45s poll) and the pre-existing saved-search "new for me" badge — ran a full hybrid search including a real Gemini `embed_query` call whenever a keyword filter was active, just to read `.total`. Left open with an active search term, that's ~1,900 embeds/day on its own — nearly this round's entire protected budget. Fixed with a new `execute_search(count_only=True)` fast path (aggregate-only, no embed/hybrid/facets) that both callers now use. Also fixed: `_is_fuzzy_duplicate` had reimplemented `query_service`'s capped-title-compare logic verbatim while importing a private constant from the query layer (backwards dependency direction) — extracted to `normalize.titles_fuzzy_match`, shared by both, each keeping its own threshold. A hand-rolled query-string concatenation in the new `useNewJobsCount` hook, and a truncate-without-a-reveal a11y/standards issue, both fixed. One real finding tracked rather than fixed inline (too large for this round): `/api/jobs` and `/api/jobs/count-since` each hand-declare an overlapping, independently-maintained subset of filter query params with no shared type. | ✅ done |
+
+### Round 9 notes
+- **The real lesson of this round**: the most expensive bug found wasn't in the new code's own logic
+  — it was a pre-existing cost (`_count_matches` always embedding) that a NEW caller (a 45s poll)
+  turned from "occasional, saved-search-count-scoped" into "continuous, tab-stays-open-scoped." A
+  final whole-diff optimization pass caught it; neither sprint-scoped review would have, since the
+  pre-existing half of the bug wasn't in either sprint's own diff.
+- **Genuinely deferred, not abandoned**: Sprint 2's overlap fix needs real multi-day usage data
+  (`deadline_while_budget_left` in the logs) that one work session cannot manufacture. Round 10
+  should check that signal FIRST, before touching `ingestion_service.py` a fifth time this project.
+- **Tracked for Round 10, not fixed this round**: a shared typed filter-params object for
+  `/api/jobs`/`/api/jobs/count-since` (currently two independently hand-maintained, overlapping
+  query-param lists with no shared type — a renamed/typo'd filter fails silently on one endpoint).
+
+### Round 10 scope (Tranche B — deferred from Round 9 by explicit user sequencing)
+- **More job sources** — not yet scoped to specific names/order; do this only after Sprint 1's
+  fuzzy-dedup + denylist counters (`count_skipped_fuzzy`/`count_skipped_denylist`, now visible in
+  `/api/sources/status` and the live ingest list) have a real week of data showing how much of the
+  budget per-source waste actually was, so adding sources doesn't just dilute the same fixed budget
+  further with no baseline to compare against.
+- **Paid Gemini tier evaluation** — explicitly NOT decidable without real post-Sprint-1 usage data
+  (or as the user's own deliberate portfolio-investment call, independent of usage data). Check
+  whether the raised 900/day budget is now consistently exhausted before deciding.
+- **Personalized re-ranker** (the Expansionist council advisor's proposed bigger differentiator) —
+  score jobs against the user's own résumé/skills vector, not just query similarity. Real, weeks-not-
+  days scope; sits on top of a funnel Sprint 1 already stopped wasting embeds on junk in.
+- **Real push notifications** — still no case; the in-app badge + Sprint 3's banner cover this until
+  there's actual evidence a closed tab costs a job.
+- **Carried over from Round 9's own final review**: the shared typed filter-params object (see notes
+  above), and Sprint 2's un-deferral if `deadline_while_budget_left` shows real signal by then.
+
 ## Key requirements (confirmed 2026-07-13)
 - **REQUIRED**: `DEEPSEEK_API_KEY` (all LLM tasks) + `GOOGLE_API_KEY` (embeddings — no DeepSeek
   fallback exists; the vector index is dimension-locked to Gemini).
@@ -142,3 +318,9 @@ setup (Auth0 = identity, Supabase = data). All env-gated → local behavior unch
   more sources (Handshake/BuiltIn/Wellfound); semantic-score caching if For You latency regresses;
   raise the 200-recommendation ceiling via precomputed feeds; entry drag-reorder in structured
   editors; PR to github.com/sciencephalonai/jobscout when owner says go (never via assistant).
+- ~~Multi-lens review (Round 5) found 2 real issues~~ — **both resolved by later rounds, confirmed
+  2026-09-18**: (1) budget early-stop during parallel fetch — `_fetch_ats`'s drain loop now breaks
+  mid-iteration on `embeds_used >= budget or len(raws) >= raw_cap or time.monotonic() > deadline`
+  (`ingestion_service.py`), not after fully materializing a list; (2) batch-embed blast radius —
+  Round 6/8's `_embed_and_upsert` + per-job fallback isolates one bad job to itself
+  (`test_batch_embed_failure_falls_back_to_per_job`). Removed from backlog.

@@ -57,10 +57,23 @@ Job sources (19 adapters)
 
 ## 2. Ingestion pipeline (what happens on "Get latest jobs" / refresh)
 
-Fetching is **parallel** (one worker + one `CompliantHttpClient` per source, so per-domain rate
-limits/robots are still respected); everything stateful — enrichment, the embed budget, database
-writes, run logs — stays on a **single processing stream** (`INGEST_FETCH_WORKERS`, default 6;
-`1` restores sequential behavior).
+Fetching is **parallel** (one worker + one `CompliantHttpClient` per source); everything stateful —
+enrichment, the embed budget, database writes, run logs — stays on a **single processing stream**
+(`INGEST_FETCH_WORKERS`, default 6; `1` restores sequential behavior).
+
+Per-domain pacing (the delay between requests) and the 429/503 cooldown are **shared across every
+`CompliantHttpClient` instance in the process** (class-level state, lock-protected), not scoped to
+one instance. Multiple concurrent paths can legitimately target the *same* domain at once — parallel
+Workday-tenant workers, parallel LLM-enrichment workers (`ENRICH_WORKERS`) each re-fetching a job
+description — and an instance-scoped clock let each one pace itself to the limit independently,
+so N workers could land N requests in the same window. Sharing the clock (and escalating to a
+60 s cooldown for *every* caller after 2 consecutive 429/503s on a domain) is what actually
+enforces "N seconds between requests to this domain," process-wide. The retry loop's own backoff
+schedule (2 s → 8 s → 32 s) also checks that shared cooldown on every attempt (never just once
+up front) and adds full jitter on top of it — several threads that all 429 in the same instant no
+longer retry in that same instant again. A connection-level failure (timeout, reset) counts toward
+the same shared streak/cooldown as an HTTP 429/503 — a domain overloaded enough to stop responding
+at all must still trip the cooldown, not just one that responds with an error status.
 
 ```mermaid
 sequenceDiagram
@@ -173,6 +186,13 @@ Notes:
   the first rung with a handful of hits; the display cap is 50.
 - Picking any value in the **Date posted** pill bypasses the ladder and searches exactly that window.
 - The refill hashes the whole profile into its key, so **editing the profile re-drives the feed**.
+- The **dedupe** step (`query_service._dedupe_jobs`) is page-scoped and cross-source: it groups by
+  exact normalized company (never fuzzy — two real companies with similar names must stay distinct),
+  then within a company clusters titles by fuzzy ratio (`difflib`, 0.90 threshold — same convention
+  `skills.py` uses), so cosmetic phrasing differences across sources (e.g. "Sr." vs "Senior") collapse
+  even when they weren't already caught by ingestion's exact `job_id` hash. The kept job (highest
+  `_SOURCE_AUTHORITY`, i.e. the most direct source) carries `duplicate_count` + `also_on`, surfaced in
+  the UI as a "+N also on: …" badge.
 
 ---
 
