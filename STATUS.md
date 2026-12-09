@@ -6,7 +6,9 @@
 > DuckDB + local files. Verified locally on Python 3.11 with latest deps: ruff clean, mypy 0 issues,
 > pytest 885 passed / 7 skipped; the 7 gated tests (real Postgres 16 in Docker, real xelatex + pandoc
 > build) pass when those tools are present. The API-docs drift gate was blind to router-mounted routes on
-> current FastAPI; fixed. `docs/api.md` is a full endpoint table again.
+> current FastAPI; fixed. `docs/api.md` is a full endpoint table again. A fresh install could not start
+> against docker-compose's Weaviate 1.27 because `weaviate-client` 4.25 requires 1.32+; the client is
+> pinned `<4.25` (see `docs/KNOWN_ADVISORIES.md`).
 
 > **Update (ingest efficiency — stop re-embedding duplicates):** "500 budget but index only grew +4" was a
 > real bug: `_run_ingestion` ("Get latest jobs") reused enrichment for already-indexed jobs but **still
