@@ -199,6 +199,7 @@ H-1B flags). See [docs/sources.md](docs/sources.md).
 ---
 
 ## Docs index
+- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — open defects; **MAJOR:** shared write routes lack an admin check (blocks hosting).
 - [docs/user-guide.md](docs/user-guide.md) — end-to-end how-to.
 - [docs/architecture.md](docs/architecture.md) — system + pipeline diagrams.
 - [docs/data-and-storage.md](docs/data-and-storage.md) — where everything is stored.

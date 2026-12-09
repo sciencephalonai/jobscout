@@ -8,6 +8,9 @@ to **untrusted users**. It has two parts:
   don't add friction for a trusted group. Enabling each is a one-line settings change.
 - **(B) Build/decide these** — larger items whose *seam* exists but whose implementation is deferred.
 
+> **MAJOR blocker first:** ingestion, enrichment and the company-registry write routes are not yet
+> admin-gated. Close [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before turning `single_user_mode` off.
+
 Nothing here changes single-user behavior until you act on it. See also
 [multi-tenancy.md](multi-tenancy.md) for the global-vs-private data model and the auth/DB drop-in points.
 

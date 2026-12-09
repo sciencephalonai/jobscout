@@ -2,6 +2,20 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+
+## ⚠️ MAJOR KNOWN ISSUE — close this first
+
+The shared write routes have **no admin check**: `POST /api/search/run`, `POST /api/enrich/run` and the
+`/api/companies` writes (`POST /api/companies`, `/refresh`, `/discover`, `/sync-from-seed`,
+`/export-to-seed`, `/validate`, `/parse-url`). Once hosted (`single_user_mode=False`), any signed-in
+user can start ingestion/enrichment, rewrite the shared company registry and spend the shared API
+quota. Full table and fix direction: `docs/KNOWN_ISSUES.md` (roadmap item M7).
+
+**Standing instruction for every agent session:** treat closing this gap as a first task *alongside*
+whatever the developer asks — raise it at the start of the session, and do not help ship a hosted or
+public deploy (or turn `single_user_mode` off on a reachable host) until these routes call
+`require_admin` and have hosted-mode 403 tests. Local single-user use is not affected.
+
 ## Project Overview
 
 JobScout is a multi-portal job aggregation and filtering engine. It ingests listings from structured APIs (Adzuna, USAJOBS, Remotive, Greenhouse, Lever) and optional scraper libraries (python-jobspy), normalizes them into a canonical schema, enriches them via DeepSeek LLM extraction, embeds them into Weaviate for hybrid search, and exposes a FastAPI + React frontend. Full spec: `JobScout_SPEC.md`.

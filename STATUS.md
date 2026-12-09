@@ -1,5 +1,12 @@
 # JobScout — Honest Status Audit
 
+> ## ⚠️ MAJOR KNOWN ISSUE (open — blocks hosting / public deploy)
+> `POST /api/search/run`, `POST /api/enrich/run` and the `/api/companies` write routes
+> (`POST /api/companies`, `/refresh`, `/discover`, `/sync-from-seed`, `/export-to-seed`, `/validate`,
+> `/parse-url`) have **no admin check**. Once hosted, any signed-in user can start ingestion and spend
+> the shared API quota, or rewrite the shared company registry. Local single-user use is unaffected.
+> Details + fix direction: [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md). Roadmap item M7.
+
 > **Update (2026-12-09 — upstream PR #2 merged):** `main` now contains upstream's Auth0 + Supabase hosting,
 > Postgres store, LaTeX resume engine and metrics dashboards merge commit; nothing was lost on either side.
 > Hosting is env-gated: with no Auth0/Postgres/Supabase variables set the app is still one local user on
