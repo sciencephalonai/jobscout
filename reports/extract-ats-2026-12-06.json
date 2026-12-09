@@ -1,0 +1,213 @@
+{
+  "by_ats": {
+    "adzuna": {
+      "unsupported_ats_ignored": 1
+    },
+    "arbeitnow": {
+      "unsupported_ats_ignored": 1
+    },
+    "ashby": {
+      "dead": 1025,
+      "detected_from_page": 27,
+      "duplicate_of_existing": 2773,
+      "live_zero": 317,
+      "malformed_skipped": 64,
+      "parsed_from_url": 4089,
+      "validated_live_jobs": 1
+    },
+    "bamboohr": {
+      "unsupported_ats_ignored": 350
+    },
+    "breezy": {
+      "dead": 1,
+      "detected_from_page": 3,
+      "duplicate_of_existing": 25,
+      "live_zero": 3,
+      "malformed_skipped": 1,
+      "parsed_from_url": 26
+    },
+    "builtin": {
+      "unsupported_ats_ignored": 1
+    },
+    "careers_page": {
+      "fetch_failed": 187,
+      "malformed_skipped": 1,
+      "seeds_fallback": 633
+    },
+    "closed_list": {
+      "unsupported_ats_ignored": 1
+    },
+    "cornerstone": {
+      "unsupported_ats_ignored": 1
+    },
+    "github_list": {
+      "unsupported_ats_ignored": 6
+    },
+    "gmail": {
+      "unsupported_ats_ignored": 1
+    },
+    "greenhouse": {
+      "dead": 3502,
+      "detected_from_page": 31,
+      "duplicate_of_existing": 4741,
+      "live_zero": 729,
+      "malformed_skipped": 3,
+      "parsed_from_url": 8942,
+      "staffing_dropped": 1
+    },
+    "hackernews": {
+      "unsupported_ats_ignored": 1
+    },
+    "higheredjobs": {
+      "unsupported_ats_ignored": 1
+    },
+    "himalayas": {
+      "unsupported_ats_ignored": 1
+    },
+    "icims": {
+      "unsupported_ats_ignored": 1
+    },
+    "jazzhr": {
+      "unsupported_ats_ignored": 115
+    },
+    "jobicy": {
+      "unsupported_ats_ignored": 1
+    },
+    "jobrightai": {
+      "unsupported_ats_ignored": 2
+    },
+    "jobspy": {
+      "unsupported_ats_ignored": 1
+    },
+    "lever": {
+      "dead": 2650,
+      "detected_from_page": 11,
+      "duplicate_of_existing": 1500,
+      "live_zero": 358,
+      "malformed_skipped": 3,
+      "parsed_from_url": 4497
+    },
+    "oracle_hcm": {
+      "unsupported_ats_ignored": 36
+    },
+    "pageup": {
+      "unsupported_ats_ignored": 27
+    },
+    "peopleadmin": {
+      "unsupported_ats_ignored": 47
+    },
+    "personio": {
+      "detected_from_page": 5,
+      "duplicate_of_existing": 4,
+      "live_zero": 1,
+      "malformed_skipped": 1
+    },
+    "phenom": {
+      "unsupported_ats_ignored": 23
+    },
+    "polymer": {
+      "duplicate_of_existing": 4,
+      "malformed_skipped": 1,
+      "parsed_from_url": 4
+    },
+    "recruitee": {
+      "dead": 1,
+      "detected_from_page": 4,
+      "duplicate_of_existing": 19,
+      "live_zero": 1,
+      "parsed_from_url": 17
+    },
+    "remoteok": {
+      "unsupported_ats_ignored": 1
+    },
+    "remotive": {
+      "unsupported_ats_ignored": 1
+    },
+    "rippling": {
+      "dead": 2,
+      "detected_from_page": 2,
+      "duplicate_of_existing": 113,
+      "live_zero": 1,
+      "parsed_from_url": 114
+    },
+    "rss": {
+      "unsupported_ats_ignored": 4
+    },
+    "simplify": {
+      "unsupported_ats_ignored": 1
+    },
+    "smartrecruiters": {
+      "detected_from_page": 1,
+      "duplicate_of_existing": 172,
+      "live_zero": 2,
+      "parsed_from_url": 174,
+      "validated_live_jobs": 1
+    },
+    "takehome_watch": {
+      "unsupported_ats_ignored": 91
+    },
+    "teamtailor": {
+      "dead": 3,
+      "detected_from_page": 7,
+      "duplicate_of_existing": 12,
+      "malformed_skipped": 1,
+      "parsed_from_url": 8
+    },
+    "themuse": {
+      "unsupported_ats_ignored": 1
+    },
+    "trakstar_hire": {
+      "detected_from_page": 1,
+      "duplicate_of_existing": 13,
+      "malformed_skipped": 1,
+      "parsed_from_url": 12
+    },
+    "usajobs": {
+      "unsupported_ats_ignored": 1
+    },
+    "wellfound": {
+      "unsupported_ats_ignored": 1
+    },
+    "workable": {
+      "dead": 6,
+      "detected_from_page": 17,
+      "duplicate_of_existing": 176,
+      "live_zero": 25,
+      "parsed_from_url": 190
+    },
+    "workday": {
+      "detected_from_page": 17,
+      "duplicate_of_existing": 12,
+      "live_zero": 1,
+      "probe_unknown": 4
+    },
+    "workingnomads": {
+      "unsupported_ats_ignored": 1
+    }
+  },
+  "cache_dir": "reports/extract-ats-cache",
+  "csv": "COMBINED_nonworkday.csv",
+  "detail_rows": 8635,
+  "prescreen_reverify": {},
+  "report": "reports/extract-ats-2026-12-06.json",
+  "seed": 20261206,
+  "totals": {
+    "dead": 7190,
+    "detected_from_page": 126,
+    "duplicate_of_existing": 9564,
+    "fetch_failed": 187,
+    "live_zero": 1438,
+    "malformed_skipped": 76,
+    "parsed_from_url": 18073,
+    "probe_unknown": 4,
+    "seeds_fallback": 633,
+    "staffing_dropped": 1,
+    "unsupported_ats_ignored": 720,
+    "validated_live_jobs": 2
+  },
+  "workers": 4,
+  "would_add_discovered": [
+    "ashby/httpie",
+    "smartrecruiters/LLNL"
+  ]
+}

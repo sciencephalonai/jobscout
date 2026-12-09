@@ -51,6 +51,12 @@ flowchart TD
 All HTTP goes through `CompliantHttpClient` (robots.txt, per-domain rate limit, 429/503 backoff). Adding
 an adapter inherits compliance automatically.
 
+Careers-page HTML detection (`extract_ats_from_urls.py` DETECT stage) uses `safe_careers_fetch.py`
+instead: SSRF checks on every redirect hop, robots.txt for the JobScout user-agent, a thread-safe
+2s minimum delay per host, and byte/size caps. **Residual risk:** DNS answers are validated at
+request time but not pinned for the life of the connection (classic DNS-rebinding window); mitigated
+by redirect re-validation and private/CGNAT (`100.64.0.0/10`) blocking.
+
 
 ---
 
@@ -90,11 +96,19 @@ greenhouse:
 
 Auto-discovered companies go in `sources.discovered.yaml` (generated; merged at load).
 
+**AUTO-GENERATED file rule:** `sources.discovered.yaml` and append-only rows in `data/company_seeds.txt`
+(from `extract_ats_from_urls.py`) are machine-written. Do not hand-edit discovered entries — fix the
+upstream CSV/registry or re-run the writer scripts. `sources.yaml` stays hand-curated (comments and
+layout preserved); `validate_sources.py --apply` only performs minimal token-level line edits there.
+Staffing-agency drops use `data/staffing_blocklist.txt` (editable heuristic list).
+
 ## Discovery & registry scripts (`scripts/`)
 
 | Script | What it does |
 |---|---|
 | `discover_companies.py` | Probe slug-based ATS (Greenhouse/Lever/Ashby/Workable/Rippling) from `data/company_seeds.txt`, rank by junior-relevant open roles, write `data/discovered_companies.csv` (+ `--write-sources`). |
+| `validate_sources.py` | Probe **every** slug already in `sources.yaml` + `sources.discovered.yaml` (optional candidate YAML) via `CompliantHttpClient`, classify `live_jobs` / `live_zero` / `wrong_slug` / `dead` / `unknown`, CSV report + JSONL resume cache (each non-`unknown` probe is appended under the cache lock as soon as it finishes). **`dead` = HTTP 404/410 only**; transient failures (429/5xx/timeouts/JSON errors/Workday pause) are `unknown` and are **never** removed. `--apply` **always live-reprobes** (cache is for report/`--resume` check-only, not apply). Removes only `dead` and fixes verified `wrong_slug` (case/`_`↔`-` variants only — no hyphen-stripping; if the suggested slug already exists, the bad row is dropped). `--apply --dry-run` runs the same YAML line matcher without writing. `--retry-unknown` / `--resume` re-probes `unknown` (never cached as final). Prescreen `is_known_dead` requires HTTP 404/410 on `status`, not `err` alone. Workday identity is `(tenant, region, site)`. CSV `source_file` is **repo-relative**; Apply summary `removed_dead` **sums both YAML files**. |
+| `extract_ats_from_urls.py` | Import a COMBINED_SOURCES-style CSV: PARSE ATS URLs (including `careers_page` / mislabeled rows whose URL is a supported ATS) → DETECT embeds on careers pages (`safe_careers_fetch`: robots + per-host delay) → VALIDATE probes → staffing filter → `--write` appends to `sources.discovered.yaml` and **successful** empty-page detects only to `data/company_seeds.txt`. Failed careers fetches count `fetch_failed` (no seed write; re-tried via `--retry-unknown`). DETECT cache rows store `outcome` (`detected_from_page` / `seeds_fallback` / `fetch_failed`); `--refetch-legacy-seeds` re-runs rows that only produced seeds (legacy rows with `seed_name` but no `outcome`). One malformed CSV row → `malformed_skipped`, run continues. Default dry-run; JSONL caches under `reports/extract-ats-cache/`. `--reverify-sample N` + `--seed` as before. |
 | `probe_workday.py` | **Cap-exempt Workday tenant prober.** Reads career-site URLs from `data/workday_cap_exempt_seeds.txt` (`<url> \| <type> \| <Display Name>`), verifies which are live + have keyword-relevant roles, and (`--write-sources`) merges verified tenants into `sources.discovered.yaml`. Universities/AMCs/nonprofit-research are the H-1B cap-exempt classes; `type` stamps cap-exempt and `name` stamps the employer (Workday listings omit it). Add a tenant by Googling "&lt;org&gt; careers workday" → copy the `myworkdayjobs.com` URL into the seed file → re-run. |
 | `build_company_registry.py` | Seed the DuckDB `companies` table from the CSV + `data/company_tiers.csv`. |
 | `export_weaviate.py` | **Back up the Weaviate index** (jobs **+ vectors** via `include_vector=True`) to `data/weaviate_export.jsonl.gz`. Pure download — **no embedding calls, $0**. Header records the embed model + dim. |

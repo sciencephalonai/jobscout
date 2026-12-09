@@ -2649,6 +2649,12 @@ async def list_companies(
     )
 
 
+# Shared with ``source_probe._probe_greenhouse`` — boards-api is the JSON API;
+# boards.greenhouse.io is the human board host (same /v1/boards/{slug}/jobs
+# payload). Scripts and this API path must not drift (council M6).
+GREENHOUSE_JOBS_API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+
+
 def _probe_ats_slug(
     ats: str,
     slug: str,
@@ -2659,12 +2665,14 @@ def _probe_ats_slug(
     """Probe one ATS slug and return ``{valid, job_count, sample_title, error}``.
 
     Pure read — no side effects. Used by both /validate and /discover.
+    Greenhouse uses :data:`GREENHOUSE_JOBS_API` (same host as
+    ``source_probe._probe_greenhouse``).
     """
     import requests as _req  # lazy import — only needed for ATS probing
 
     try:
         if ats == "greenhouse":
-            url = f"https://boards.greenhouse.io/v1/boards/{slug}/jobs"
+            url = GREENHOUSE_JOBS_API.format(slug=slug)
             r = _req.get(url, timeout=timeout, headers={"User-Agent": "JobScout/1.0"})
             if r.status_code == 200:
                 jobs = r.json().get("jobs", [])
@@ -3018,16 +3026,9 @@ def parse_company_url(url: str) -> dict[str, str] | None:
     form. Doesn't hit the network; validation is a separate step so a bad
     parse and a bad slug report as distinct errors.
     """
-    url = url.strip()
-    workday_match = _WORKDAY_URL_RE.match(url)
-    if workday_match:
-        tenant, region, site = workday_match.groups()
-        return {"ats": "workday", "slug": tenant, "region": region, "site": site}
-    for ats, pattern in _URL_PATTERNS:
-        match = pattern.match(url)
-        if match:
-            return {"ats": ats, "slug": match.group(1)}
-    return None
+    from jobscout.services.ats_parse import parse_ats_url
+
+    return parse_ats_url(url)
 
 
 @app.post("/api/companies", tags=["companies"])
