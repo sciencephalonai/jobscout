@@ -11,6 +11,9 @@
 | M2 | `check_api_docs.py` read `app.routes`, which on current FastAPI holds an included router as one path-less entry, so `/api/admin/*` was invisible to the gate. Now reads `app.openapi()["paths"]`; regression test in `test_routes_registered.py` | ✅ done |
 | M3 | `docs/api.md` is a hand-written endpoint table again (upstream's, updated to every live route), with the Swagger pointer kept and the drift gate passing | ✅ done |
 | M5 | Fresh install with latest deps could not start: `weaviate-client` 4.25 refuses Weaviate < 1.32 and docker-compose runs 1.27.27. Pinned `weaviate-client<4.25`; trip-wire `test_weaviate_compat.py`; see `KNOWN_ADVISORIES.md` | ✅ done |
+| M6 | Review follow-ups: route-baseline test reads OpenAPI and now covers `/api/admin/*`; doc drift fixed in CLAUDE.md/AGENTS.md, README, architecture diagram, api-notes, check_api_docs text; api.md rows corrected (which routes are admin-gated, `target_min`, refresh body) | ✅ done |
+| M7 | `/api/search/run`, `/api/enrich/run` and `/api/companies*` writes are not admin-gated (any hosted user can spend shared quota) | ⏳ open — owner decision |
+| M8 | `check_api_docs` checks paths, not HTTP methods; lift the `weaviate-client<4.25` pin via export → compose 1.32+ → import | ⏳ open |
 | M4 | Docs refreshed against code: configuration (hosting env table, `INGEST_FETCH_WORKERS`/`ENRICH_WORKERS`/`INGEST_WRITE_PACE_SECONDS`, `EMBED_DAILY_BUDGET` code default 900), data-and-storage (Postgres + Supabase Storage), sources (26 adapters, default on/off), user guide (verdict/score, H-1B), README, pre-deployment checklist (Auth0/Postgres/Storage built), api-notes (admin router is always mounted) | ✅ done |
 
 ## Sources tooling crash-safe validate cache (phase 5) — 2026-12-06

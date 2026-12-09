@@ -13,21 +13,23 @@ pipeline, and where each piece of data lives.
 
 ```mermaid
 flowchart TD
-    subgraph Sources["Job sources (19 adapters)"]
-      ATS["ATS boards: Greenhouse, Lever, Ashby, Workday,<br/>Workable, Rippling, Recruitee, SmartRecruiters"]
-      AGG["Aggregators: Adzuna, Remotive, RemoteOK,<br/>Arbeitnow, Jobicy, WorkingNomads, TheMuse, RSS, JobRightAI"]
+    subgraph Sources["Job sources (26 adapters)"]
+      ATS["ATS boards: Greenhouse, Lever, Ashby, Workday,<br/>Workable, Rippling, Recruitee, SmartRecruiters,<br/>BreezyHR, Teamtailor, Personio, Trakstar Hire, Polymer"]
+      AGG["Aggregators (off by default): Adzuna, Remotive, RemoteOK,<br/>Arbeitnow, Jobicy, WorkingNomads, TheMuse, Himalayas, RSS, JobRightAI"]
+      CUR["Curated / other: Simplify new-grad feed,<br/>USAJobs (opt-in), JobSpy (opt-in)"]
     end
     HTTP["CompliantHttpClient<br/>(robots.txt, rate limit, backoff)"]
     NORM["normalize.py<br/>(canonical Job + dedup hash + US filter)"]
     ENR["enrich.py (DeepSeek)<br/>yoe, visa, skills, employer_type, cap_exempt"]
     EMB["embed.py (Gemini)<br/>3072-dim vector"]
     WV[("Weaviate Cloud<br/>Job collection + vectors")]
-    DUCK[("DuckDB jobscout.duckdb<br/>profiles, job-state, runs,<br/>companies, job_sources")]
+    DUCK[("DuckDB jobscout.duckdb or Postgres<br/>profiles, job-state, runs,<br/>companies, job_sources")]
     API["FastAPI (backend/jobscout/api/main.py)"]
     UI["React UI<br/>Jobs / Shortlist / Applied / Companies / Match / Profiles"]
 
     ATS --> HTTP
     AGG --> HTTP
+    CUR --> HTTP
     HTTP --> NORM --> ENR --> EMB --> WV
     NORM --> DUCK
     API --> WV
@@ -38,9 +40,12 @@ flowchart TD
 **Fallback (if the diagram above doesn't render):**
 
 ```
-Job sources (19 adapters)
-  - ATS boards: Greenhouse, Lever, Ashby, Workday, Workable, Rippling, Recruitee, SmartRecruiters
-  - Aggregators: Adzuna, Remotive, RemoteOK, Arbeitnow, Jobicy, WorkingNomads, TheMuse, RSS, JobRightAI
+Job sources (26 adapters)
+  - ATS boards: Greenhouse, Lever, Ashby, Workday, Workable, Rippling, Recruitee, SmartRecruiters,
+    BreezyHR, Teamtailor, Personio, Trakstar Hire, Polymer
+  - Aggregators (off by default): Adzuna, Remotive, RemoteOK, Arbeitnow, Jobicy, WorkingNomads,
+    TheMuse, Himalayas, RSS, JobRightAI
+  - Curated / other: Simplify new-grad feed, USAJobs (opt-in), JobSpy (opt-in)
         |
         v
   CompliantHttpClient  (robots.txt check, per-domain rate limit, 429/503 backoff)

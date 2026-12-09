@@ -50,10 +50,10 @@ Storage. Frontend Auth0 vars (`VITE_AUTH0_*`) live in `frontend/.env`.
 | `AUTH0_DOMAIN` / `AUTH0_AUDIENCE` | blank | Tenant + API identifier; setting the domain turns on JWT (RS256, JWKS) verification. |
 | `REQUIRE_AUTH` | `false` | `true` → 401 for a missing/invalid token (once Auth0 is set). |
 | `DATABASE_URL` / `SUPABASE_DB_URL` | blank | Postgres DSN; either one selects `PostgresRelationalStore`. |
-| `RELATIONAL_BACKEND` | `duckdb` | `postgres` forces Postgres (errors without a DSN); a DSN alone already switches it. |
+| `RELATIONAL_BACKEND` | `duckdb` | `postgres` forces Postgres (errors without a DSN); a DSN alone already switches it, and there is no setting that keeps DuckDB while a DSN is set. |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` | blank | Supabase Storage project + service-role key (server-side only). |
 | `SUPABASE_STORAGE_BUCKET` | `jobscout-files` | Bucket for uploaded and tailored resumes. |
-| `STORAGE_BACKEND` | `auto` | `auto` → Supabase when url+key+bucket are set, else local disk; `local` / `supabase` force one. |
+| `STORAGE_BACKEND` | `auto` | `auto` → Supabase when url+key+bucket are set, else local disk; `local` / `supabase` force one. Forcing `supabase` without url+key does not fail at startup; the first file operation does. |
 
 Full walkthrough +
 config matrix: **[docs/auth-and-hosting.md](auth-and-hosting.md)**.

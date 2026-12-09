@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Guard the API docs against endpoint drift.
 
-The endpoint reference is the live Swagger UI (generated from the FastAPI
-routes), so it can't go stale. `docs/api.md` (a pointer stub) and
-`docs/api-notes.md` (cross-cutting rationale) still *name* specific `/api/…`
-paths in prose. If a route is renamed or deleted and the note isn't updated,
-that reference rots silently.
+`docs/api.md` (the hand-written endpoint table) and `docs/api-notes.md`
+(cross-cutting rationale) name specific `/api/…` paths. Swagger (`/docs`) is
+generated and can't drift, but these files can: if a route is renamed or
+deleted and the doc isn't updated, the reference rots silently.
 
 This script fails (exit 1) when either doc mentions an `/api/…` path the app no
 longer serves. Path params are normalised (`{anything}` -> `{}`). Whitespace is
@@ -67,7 +66,7 @@ def main() -> int:
         for name, paths in stale.items():
             for p in paths:
                 print(f"  {name}: {p}", file=sys.stderr)
-        print("Update or remove the reference (the endpoint list is Swagger's job).", file=sys.stderr)
+        print("Update the row/reference to the route's new path, or remove it if the route is gone.", file=sys.stderr)
         return 1
 
     total = sum(len(_referenced_paths(d.read_text())) for d in DOCS if d.exists())

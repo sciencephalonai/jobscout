@@ -164,7 +164,8 @@ see [docs/auth-and-hosting.md](docs/auth-and-hosting.md).
 - **Guard rails** (rate limiting, upload/body-size caps, security headers, per-account quotas, auth
   enforcement) are **implemented but off by default** — flip them before exposing the app to untrusted
   users. The single source of truth is **[docs/pre-deployment-checklist.md](docs/pre-deployment-checklist.md)**
-  (part A: flags to flip; part B: Postgres/S3/auth/queue/billing/compliance to build).
+  (part A: flags to flip; part B: queue/billing/compliance still to build; Auth0, Postgres and Supabase
+  Storage are built and env-gated).
 
 ### Back up your jobs (Weaviate)
 
@@ -201,6 +202,7 @@ H-1B flags). See [docs/sources.md](docs/sources.md).
 - [docs/user-guide.md](docs/user-guide.md) — end-to-end how-to.
 - [docs/architecture.md](docs/architecture.md) — system + pipeline diagrams.
 - [docs/data-and-storage.md](docs/data-and-storage.md) — where everything is stored.
-- [docs/api-notes.md](docs/api-notes.md) — API design notes (endpoint reference is the live Swagger UI at `/docs`).
-- [docs/sources.md](docs/sources.md) — the 18 adapters + discovery + compliance.
+- [docs/api.md](docs/api.md) — endpoint table (exact schemas: the live Swagger UI at `/docs`).
+- [docs/api-notes.md](docs/api-notes.md) — API design notes.
+- [docs/sources.md](docs/sources.md) — the 26 adapters + discovery + compliance.
 - [docs/configuration.md](docs/configuration.md) — `.env`, `sources.yaml`, scheduler, budgets.

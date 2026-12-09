@@ -18,12 +18,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_compose_weaviate_meets_client_floor() -> None:
     compose = (ROOT / "docker-compose.yml").read_text()
-    server_minor = int(re.search(r"semitechnologies/weaviate:1\.(\d+)", compose).group(1))
+    tag = re.search(r"^\s*image:\s*\S*semitechnologies/weaviate:1\.(\d+)\.(\d+)", compose, re.M)
+    assert tag, "docker-compose.yml: expected a pinned `semitechnologies/weaviate:1.X.Y` image"
+    server = (int(tag.group(1)), int(tag.group(2)))
     # ponytail: reads the floor from client source; if the client stops expressing it
     # this way the regex finds nothing and the test fails loudly, not silently.
-    floors = [int(m) for m in re.findall(r"is_lower_than\(1, (\d+)", inspect.getsource(client_v4))]
+    src = inspect.getsource(client_v4)
+    floors = [
+        (int(minor), int(patch or 0))
+        for minor, patch in re.findall(r"is_lower_than\(1, (\d+)(?:, (?:patch=)?(\d+))?", src)
+    ]
     assert floors, "could not find weaviate-client's server version floor"
-    assert server_minor >= max(floors), (
-        f"docker-compose runs Weaviate 1.{server_minor}, but the installed weaviate-client "
-        f"requires 1.{max(floors)}+. Bump the image or keep the client pin in pyproject.toml."
+    floor = max(floors)
+    assert server >= floor, (
+        f"docker-compose runs Weaviate 1.{server[0]}.{server[1]}, but the installed "
+        f"weaviate-client requires 1.{floor[0]}.{floor[1]}+. Bump the image or keep the "
+        "client pin in pyproject.toml."
     )

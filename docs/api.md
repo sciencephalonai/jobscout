@@ -10,8 +10,10 @@ endpoints return JSON.
 - **This table** is the hand-written map of what each endpoint is for. `scripts/check_api_docs.py`
   fails CI if it names a path the app no longer serves; new routes still have to be added by hand.
 
-Every profile-scoped route is ownership-guarded (a non-owner gets **404**, never 403) and the
-global-write routes are admin-gated. Login is optional: with `AUTH0_DOMAIN` set, requests carry an
+Every profile-scoped route is ownership-guarded (a non-owner gets **404**, never 403). Routes marked
+**Admin-gated** below (and everything under `api/admin`) run `require_admin`: open while
+`single_user_mode`, 403 for non-admins once hosting. Other shared writes (`/api/search/run`,
+`/api/enrich/run`, `/api/companies*`) are **not** admin-gated today. Login is optional: with `AUTH0_DOMAIN` set, requests carry an
 Auth0 Bearer token ([auth-and-hosting.md](auth-and-hosting.md)); unset, it is one local user.
 See [multi-tenancy.md](multi-tenancy.md).
 
@@ -19,11 +21,11 @@ See [multi-tenancy.md](multi-tenancy.md).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/jobs` | Main search + filter. `recommendation_only=true` requires `profile_id` and returns only jobs that pass target-role/profession, experience, seniority, skill/resume evidence, location, work-authorization, specialty, and known work-mode gates. Junior profiles additionally require stated compatible experience or an explicit junior/Level I/associate/new-grad signal. `target_min` progressively widens personalized retrieval through one month without adding unrelated filler. A sparse/stale recommendation request starts a deduplicated, cooldown- and quota-bounded profile refill and reports `recommendation_refreshing=true`. Fit/verdict rank before optional cap-exempt preference. |
+| GET | `/api/jobs` | Main search + filter. `recommendation_only=true` requires `profile_id` and returns only jobs that pass target-role/profession, experience, seniority, skill/resume evidence, location, work-authorization, specialty, and known work-mode gates. Junior profiles additionally require stated compatible experience or an explicit junior/Level I/associate/new-grad signal. With `recommendation_only`, one search runs over the widest window (one month); other queries use `target_min` to widen progressively (6h → 12h → 18h → 24h → …) until enough jobs match. A sparse/stale recommendation request starts a deduplicated, cooldown- and quota-bounded profile refill and reports `recommendation_refreshing=true`. Fit/verdict rank before optional cap-exempt preference. |
 | GET | `/api/jobs/by-state` | Jobs a profile marked with `status` (`applied`\|`saved`\|`seen`\|`hidden`), newest first, verdict-scored. Params: `profile_id` (required), `status`. Powers Shortlist/Applied. |
 | GET | `/api/jobs/count-since` | "N new jobs since you loaded this page" for the browse banner. Same filter params as `/api/jobs` plus the client's load timestamp. |
 | GET | `/api/jobs/{job_id}` | One job by canonical id. |
-| GET | `/api/jobs/{job_id}/profile-fits` | Score this job against each of the caller's profiles (deterministic `score_verdict`, **no LLM/embedding**) → `{fits:[{profile_id,label,score,verdict,recommendable}]}` sorted by score desc. Powers the detail pane's "Tailor as [best-fit profile]" default. 404 on unknown job; `[]` with no profiles. |
+| GET | `/api/jobs/{job_id}/profile-fits` | Score this job against each of the caller's profiles (deterministic `score_verdict`, **no LLM/embedding**) → `{fits:[{profile_id,label,score,verdict,recommendable}]}` sorted by score desc. Powers the detail pane's "Tailor as [best-fit profile]" default. 404 on unknown job; `{fits: []}` with no profiles. |
 | POST | `/api/search/run` | Trigger on-demand ingestion ("Get latest jobs"). Body: `{keywords[], location?, results_wanted?}`. Returns `RunLog` stubs; work runs in the background. |
 
 ## Resume matching
@@ -32,7 +34,7 @@ See [multi-tenancy.md](multi-tenancy.md).
 |---|---|---|
 | POST | `/api/match` | Resume **text** → matched jobs. Body: `{resume_text, profile_id?, limit?}`. |
 | POST | `/api/match/upload` | Resume **file** (multipart `file` + `limit`) → extract → parse → **save profile** → matched jobs. Returns `{profile, jobs, verdicts}`. A label collision auto-suffixes ("name (2)") so duplicate uploads never create indistinguishable profiles. |
-| POST | `/api/match/deep/{job_id}` | LLM "second opinion" for one job vs a profile. Body `{profile_id}` → `{verdict, score, strengths, gaps, summary, cached}`. **Persisted** to DuckDB by (job, profile, fingerprint) — survives restart, never re-billed; a changed resume/profile flips the fingerprint so a stale score is recomputed. |
+| POST | `/api/match/deep/{job_id}` | LLM "second opinion" for one job vs a profile. Body `{profile_id}` → `{verdict, score, strengths, gaps, summary, cached}`. **Persisted** in the relational store (DuckDB or Postgres), one row per (job, profile) with the fingerprint stored alongside — survives restart, never re-billed; a changed resume/profile flips the fingerprint so a stale score is recomputed. |
 | POST | `/api/profiles/{id}/deep-results` | Rehydrate already-computed deep results without spending. Body `{job_ids:[…]}` → `{results:{job_id:DeepMatch}}`, returning only rows whose stored fingerprint matches the CURRENT profile+resume (so nothing stale is shown after an edit). |
 
 ## Profiles & job state
@@ -79,7 +81,7 @@ See [multi-tenancy.md](multi-tenancy.md).
 |---|---|---|
 | GET | `/api/companies` | List/filter the registry. Params: `tier`, `ats`, `size`, `h1b_sponsor`, `enabled`, `direct_apply_only`, `sort`. |
 | POST | `/api/companies` | Add/update a company (JSON body = `Company`). |
-| POST | `/api/companies/refresh` | Incremental refresh of enabled companies (new jobs only, budget-capped). Body: `{keywords?, budget?}`. |
+| POST | `/api/companies/refresh` | Incremental refresh of enabled companies (new jobs only, budget-capped). Body: `{keywords?, budget?, companies?}`; `companies` limits it to named employers, `budget` defaults to `EMBED_DAILY_BUDGET`. |
 | POST | `/api/companies/discover` | Probe candidate company slugs across ATS providers; returns verified boards to add. |
 | POST | `/api/companies/validate` | Validate one company's ATS + slug before adding it to the watchlist. |
 | POST | `/api/companies/parse-url` | Paste a job-posting or careers URL → detect the ATS and probe it live (same probe as `/validate`). |
@@ -97,11 +99,11 @@ See [multi-tenancy.md](multi-tenancy.md).
 | GET | `/api/sources/status` | Per-source last-run info. |
 | POST | `/api/enrich/run` | Re-enrich pending/failed jobs. Body: `{limit?}`. |
 | GET | `/api/scheduler` | Daily auto-refresh status `{enabled, hour, embed_daily_budget, next_run}`. |
-| POST | `/api/scheduler` | Enable/disable the daily scheduler at runtime. Body: `{enabled}`. **Off by default.** |
+| POST | `/api/scheduler` | Enable/disable the daily scheduler at runtime. Body: `{enabled}`. **Off by default.** Admin-gated. |
 | GET | `/api/sources/overrides` | Runtime source toggles (e.g. JobSpy). |
-| POST | `/api/sources/overrides` | Toggle a high-risk source. Body: `{jobspy: true}`. |
-| POST | `/api/maintenance/purge` | Delete jobs older than `{days}` (explicit cleanup). Automatic retention also prunes jobs older than `RETENTION_DAYS` after each ingest. |
-| POST | `/api/maintenance/backfill-lever-descriptions` | One-off: fetch full descriptions for Lever jobs ingested before detail-fetching existed. |
+| POST | `/api/sources/overrides` | Toggle a high-risk source. Body: `{jobspy: true}`. Unknown names are ignored; overrides live in memory and reset on restart. Admin-gated. |
+| POST | `/api/maintenance/purge` | Delete jobs older than `{days}` (explicit cleanup). Automatic retention also prunes jobs older than `RETENTION_DAYS` after each ingest. Admin-gated. |
+| POST | `/api/maintenance/backfill-lever-descriptions` | One-off: fetch full descriptions for Lever jobs ingested before detail-fetching existed. Admin-gated. |
 | GET | `/api/saved-searches` | List saved searches, each with a live `new_count` (matches ingested since last seen). |
 | POST | `/api/saved-searches` | Save current query+filters. Body: `{label, filters, profile_id?}`. |
 | POST | `/api/saved-searches/{id}/seen` | Mark seen (resets `new_count`). |

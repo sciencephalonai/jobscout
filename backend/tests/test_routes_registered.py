@@ -39,20 +39,23 @@ EXPECTED_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/saved-searches"),
     ("POST", "/api/saved-searches/{search_id}/seen"),
     ("DELETE", "/api/saved-searches/{search_id}"),
+    # Operator console, mounted via include_router (api/admin.py).
+    ("GET", "/api/admin/users"),
+    ("PATCH", "/api/admin/users/{user_id}"),
+    ("GET", "/api/admin/users/{user_id}/usage"),
+    ("GET", "/api/admin/metrics"),
 }
 
 
 def _actual_routes() -> set[tuple[str, str]]:
-    out: set[tuple[str, str]] = set()
-    for r in app.routes:
-        methods = getattr(r, "methods", None)
-        path = getattr(r, "path", "")
-        if not methods or not path.startswith("/api"):
-            continue
-        for m in methods:
-            if m not in ("HEAD", "OPTIONS"):
-                out.add((m, path))
-    return out
+    # The OpenAPI schema, not app.routes: newer FastAPI keeps an included router
+    # (e.g. /api/admin) as one path-less entry in app.routes.
+    return {
+        (method.upper(), path)
+        for path, ops in app.openapi()["paths"].items()
+        if path.startswith("/api")
+        for method in ops
+    }
 
 
 def test_all_baseline_routes_still_mounted():

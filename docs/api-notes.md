@@ -1,8 +1,8 @@
 # API — design notes
 
-The **endpoint reference** — every path, its params, request/response schemas —
-is the live **Swagger UI at `/docs`**, generated from the FastAPI routes, so it
-can't drift. Endpoint-specific "why" lives in that route's docstring (shown in
+What each endpoint is for: the table in **[`api.md`](api.md)**. Exact params and
+request/response schemas: the live **Swagger UI at `/docs`**, generated from the
+routes. Endpoint-specific "why" lives in that route's docstring (shown in
 Swagger). This file holds only the rationale that spans several routes.
 
 `scripts/check_api_docs.py` (part of `scripts/check.sh`) fails the build if this

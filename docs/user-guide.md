@@ -57,8 +57,9 @@ first run unless you explicitly choose **No active profile**. The selector can s
 Every job shown against a profile carries a deterministic verdict from `verdict.py` — no LLM call:
 
 - **Reject** — any hard disqualifier, e.g. a title outside your target roles, explicit "no sponsorship" when
-  you need it, a required clearance or citizenship you opted out of, or no verified overlap with the
-  job's technical skills.
+  you need it, a required clearance or citizenship you opted out of, no verified overlap with the
+  job's technical skills, an experience or seniority wall, an internship-only role, a location outside
+  your countries, or a company you excluded.
 - **Flag** — surfaced but needs checking: sponsorship not mentioned, thin skill evidence, an
   unsupported central specialty, or a fit score under 0.6.
 - **Apply** — fit score ≥ 0.6 and nothing forcing a flag.

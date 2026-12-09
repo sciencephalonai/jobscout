@@ -15,7 +15,7 @@ This repo is at roughly **Phase 3** (enrichment, resume matching, most adapters,
 | Area | State | Notes |
 |---|---|---|
 | `CompliantHttpClient` + adapter protocol | ✅ Built | `adapters/base.py` |
-| Adapters | ✅ 18 built | Adzuna, Remotive, Arbeitnow, Jobicy, RemoteOK, WorkingNomads, TheMuse, Greenhouse, Lever, **Ashby**, **Workable**, **Workday** (CXS POST API), **Rippling**, **Recruitee**, **SmartRecruiters**, **RSS**, **JobrightAI**, JobSpy. Workable/Workday/Rippling/RSS/Recruitee/SmartRecruiters now **enabled** (smoke-tested). JobSpy + JobrightAI off by default (runtime-togglable). USAJOBS deliberately skipped (federal roles need citizenship). **Per-company ATS title filter uses `keyword_title_match` (ANY keyword) — fixed a multi-keyword "joined-phrase" bug that returned nothing.** |
+| Adapters | ✅ 26 built | ATS boards (enabled): Greenhouse, Lever, Ashby, Workable, **Workday** (CXS POST API), Rippling, Recruitee, SmartRecruiters, BreezyHR, Teamtailor, Personio, Trakstar Hire, Polymer; Simplify new-grad feed (enabled). Off by default: aggregators (Adzuna, Remotive, Arbeitnow, Jobicy, RemoteOK, WorkingNomads, TheMuse, Himalayas, RSS, JobrightAI), USAJobs (opt-in, needs key), JobSpy (high-risk, runtime-togglable). Full table: `docs/sources.md`. **Per-company ATS title filter uses `keyword_title_match` (ANY keyword) — fixed a multi-keyword "joined-phrase" bug that returned nothing.** |
 | Normalization + dedup hash | ✅ Built | `normalize.py` |
 | Weaviate store + hybrid search + facets/stats | ✅ Built | `store.py`, `search.py` |
 | DuckDB `runs` + `job_sources` | ✅ Built | `relational.py` |
@@ -31,6 +31,8 @@ This repo is at roughly **Phase 3** (enrichment, resume matching, most adapters,
 | **Saved searches + pipeline** | ✅ Built | `saved_searches` + new-since-last-visit counts; application-status pipeline (applied/oa/interview/offer/rejected) with notes. |
 | **APScheduler** | ✅ Built (off by default) | `scheduler.py` daily auto-refresh; `settings.scheduler_enabled` gates it. Ingestion is on-demand (`POST /api/search/run`) otherwise. |
 | **Weaviate backup** | ✅ Built | `backup.py` + `scripts/export_weaviate.py`/`import_weaviate.py` export the index **with vectors** (`include_vector=True`) to `data/weaviate_export.jsonl.gz` and restore it — **$0, no embedding calls**. Import refuses on a vector-dimension mismatch (no mixing models). Opt-in `EXPORT_AFTER_INGEST` (default off) re-exports after each ingest. |
+| **Auth0 + Postgres + Supabase Storage** | ✅ Built (env-gated) | `auth/auth0.py` (JWT via JWKS) at `api/deps.current_user_id`; `relational_postgres.PostgresRelationalStore` picked by `make_relational_store` when `DATABASE_URL`/`SUPABASE_DB_URL` is set; `blob.SupabaseBlobStore` via `make_blob_store`. All unset = one local user on DuckDB + local files. See `docs/auth-and-hosting.md`. |
+| **LaTeX resume engine + metrics dashboards** | ✅ Built | `latex_tailor.py` (default `TAILOR_ENGINE=latex`, needs `xelatex` + `pandoc`) builds PDF + DOCX; `resume_metrics.py` before/after AI-reduction metrics; per-job + per-candidate dashboards (`/tailored/{job_id}/metrics`, `/profiles/{id}/dashboard`). |
 | **LangGraph agentic search** | ❌ Not built | No `agent/` directory (optional Phase 4) |
 
 A `README.md` (setup/run guide) exists at the repo root.
@@ -101,6 +103,8 @@ Note: the `${ADZUNA_APP_ID}`-style placeholders in `sources.yaml` are **not** ex
 | GET | `/api/sources/status` | Per-source last-run info (from DuckDB) |
 | GET | `/api/stats` | Aggregate counts: total, by source, by date bucket (Weaviate `aggregate`) |
 
+These are the core routes only; the full endpoint table (~70 routes, incl. profiles, tailoring, companies, admin) is `docs/api.md`.
+
 ## Architecture
 
 ### Ingestion pipeline (linear ETL, NOT agentic)
@@ -166,8 +170,8 @@ Relative dates ("3 days ago") are parsed at ingest with `dateparser` and stored 
   the flow changed) IN THE SAME change — docs are part of the definition of done.
 - Plans/roadmaps live in `docs/ROADMAP-CURRENT.md`; update item statuses in the same change that
   lands the work. Historical plans stay as separate files, never rewritten.
-- Never run git commands (commits/PRs are the owner's action). Keep `PR_DESCRIPTION.md` current so
-  the owner can open a PR at any time.
+- Never run git commands (commits/PRs are the owner's action). Keep the local, gitignored
+  `PR_DESCRIPTION.md` current so the owner can open a PR at any time (it is not tracked).
 - Key matrix (do not regress): GOOGLE_API_KEY required (embeddings, no fallback);
   DEEPSEEK or NVIDIA for LLM tasks (auto-fallback both directions); everything else optional.
 
