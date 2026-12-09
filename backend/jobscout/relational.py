@@ -103,6 +103,7 @@ class RelationalStore(Protocol):
     def get_job_state_ids(self, profile_id: str, status: str) -> list[str]: ...
     # Companies
     def upsert_company(self, c: Company) -> Company: ...
+    def upsert_companies(self, companies: list[Company]) -> int: ...
     def list_companies(
         self, tier: str | None = None, ats: str | None = None, size: str | None = None,
         h1b_sponsor: bool | None = None, enabled: bool | None = None,
@@ -997,13 +998,36 @@ class DuckDBRelationalStore:
 
     def upsert_company(self, c: Company) -> Company:
         """Insert or update a company (keyed by ats+slug)."""
-        self._conn.execute(
-            """
+        self.upsert_companies([c])
+        return c
+
+    def upsert_companies(self, companies: list[Company]) -> int:
+        """Bulk insert-or-update companies; return the number of distinct rows written.
+
+        Startup registers ~10k configured boards. One autocommitted statement per
+        row took ~45 s on DuckDB, so rows go out as multi-row VALUES chunks.
+        Duplicate (ats, slug) keys are collapsed first, last write wins — the same
+        result as sequential upserts, and required because one statement may not
+        update the same row twice. 1,000 rows x 15 params stays under Postgres'
+        65,535-parameter cap.
+        """
+        latest = {(c.ats, c.slug): c for c in companies}
+        rows = [
+            [c.ats, c.slug, c.name, c.careers_url, c.tier, c.employer_type,
+             c.size_bucket, c.known_h1b_sponsor, c.cap_exempt_hint, c.open_roles,
+             c.last_checked, c.enabled, c.direct_apply_only, c.region, c.site]
+            for c in latest.values()
+        ]
+        for start in range(0, len(rows), 1000):
+            chunk = rows[start:start + 1000]
+            values = ",".join(["(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"] * len(chunk))
+            self._conn.execute(
+                f"""
             INSERT INTO companies (
                 ats, slug, name, careers_url, tier, employer_type, size_bucket,
                 known_h1b_sponsor, cap_exempt_hint, open_roles, last_checked,
                 enabled, direct_apply_only, region, site
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES {values}
             ON CONFLICT (ats, slug) DO UPDATE SET
                 name = excluded.name,
                 careers_url = excluded.careers_url,
@@ -1019,11 +1043,9 @@ class DuckDBRelationalStore:
                 region = excluded.region,
                 site = excluded.site
             """,
-            [c.ats, c.slug, c.name, c.careers_url, c.tier, c.employer_type,
-             c.size_bucket, c.known_h1b_sponsor, c.cap_exempt_hint, c.open_roles,
-             c.last_checked, c.enabled, c.direct_apply_only, c.region, c.site],
-        )
-        return c
+                [v for row in chunk for v in row],
+            )
+        return len(rows)
 
     def list_companies(
         self,

@@ -5,7 +5,7 @@
   `docs/auth-and-hosting.md`. Realization note: `PostgresRelationalStore` swaps only the connection
   (a psycopg-pool adapter mimicking DuckDB's `execute().fetchall()`), reusing every method body — a
   lower-risk form of the "shared base class" in §5 that keeps the 613-test DuckDB suite as the guard.
-- **Reference:** `/Users/ndingari/Dropbox/leelaa` (Auth0 = identity, Supabase = data), esp.
+- **Reference:** the private `leelaa` reference project (Auth0 = identity, Supabase = data), esp.
   `backend/leelaa/auth/auth0_verifier.py`, `backend/leelaa/db/client.py`.
 
 ## 1. Goal

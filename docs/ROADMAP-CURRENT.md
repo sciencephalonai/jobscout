@@ -354,6 +354,17 @@ instead, since it was a genuine judgment fork, not mechanical execution) plus a 
 - **Carried over from Round 9's own final review**: the shared typed filter-params object (see notes
   above), and Sprint 2's un-deferral if `deadline_while_budget_left` shows real signal by then.
 
+## Merge: upstream (Auth0/Postgres/LaTeX/metrics) + fork rounds + sources update — 2026-12-09
+
+> Round numbers above come from two parallel tracks: the 2026-07-16 "Round 5–7" entries landed on
+> upstream, the 2026-09 "Round 5–10" entries on the fork. Both are kept verbatim; dates disambiguate.
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Merged upstream's Auth0/Postgres/LaTeX-tailoring/resume-metrics work with the fork's Rounds 6–10 and the validated-sources import. Conflicts resolved keep-both (deps, env, imports, YAML boards unioned 3-way so boards the validator removed stay removed) | ✅ done |
+| 2 | Tailor cache hit (fork) now also returns the LaTeX engine's `engine`, `metrics` and `pdf_download_url` (upstream) from the stored record | ✅ done |
+| 3 | **Startup registry sync batched**: ~10k configured boards were upserted one autocommitted row at a time (~45 s per app start; made the test suite effectively hang). New `upsert_companies` writes multi-row chunks of 1,000 (last write wins, under Postgres' param cap) — ~1.7 s. 1 new test | ✅ done |
+
 ## Key requirements (confirmed 2026-07-13)
 - **REQUIRED**: `DEEPSEEK_API_KEY` (all LLM tasks) + `GOOGLE_API_KEY` (embeddings — no DeepSeek
   fallback exists; the vector index is dimension-locked to Gemini).

@@ -6,7 +6,7 @@
   escaped renderer injects it into a fixed template — the strongest form of "constrain the template
   surface the model may edit" (§10), removing compile-fragility and making the audit tractable.
 - **Source of ideas:** the personal resume-tailoring toolkit at
-  `/Users/ndingari/Dropbox/Resume/Resume - Data/` (LaTeX→PDF/DOCX pipeline,
+  the private `Resume - Data/` toolkit (LaTeX→PDF/DOCX pipeline,
   `code/metrics_advanced.py` AI-text-detection suite, `code/report_helpers.py` HTML dashboard).
 
 ## 1. Goal

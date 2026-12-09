@@ -151,6 +151,9 @@ def register_configured_companies(
     # Identity keys (Workday = tenant+region+site). DB PK remains (ats, slug);
     # multi-site same tenant last-write-wins on region/site columns.
     seen: set[tuple[str, ...]] = set()
+    # Written in one bulk call at the end: ~10k per-row upserts made every app
+    # startup take ~45 s. Order is preserved, so later entries still win.
+    batch: list[Company] = []
 
     for ats in _ALL_SLUG_ATS:
         block = sources.get(ats, {}) or {}
@@ -173,7 +176,7 @@ def register_configured_companies(
             if not token:
                 continue
             token = str(token)
-            relational.upsert_company(Company(
+            batch.append(Company(
                 ats=cast(Any, ats),
                 slug=token,
                 name=name or token,
@@ -205,7 +208,7 @@ def register_configured_companies(
         wd_key = source_identity_key("workday", token, region=region, site=str(site))
         if wd_key in seen:
             continue
-        relational.upsert_company(Company(
+        batch.append(Company(
             ats="workday",
             slug=token,
             name=name,
@@ -235,9 +238,10 @@ def register_configured_companies(
             _cap_exempt_hint(employer_type),
         )
         company = Company.model_validate(target)
-        relational.upsert_company(company)
+        batch.append(company)
         seen.add((company.ats, company.slug))
 
+    relational.upsert_companies(batch)
     return len(seen)
 
 
