@@ -19966,6 +19966,31 @@ sources:
       site: chaucer_group_careers
       type: for_profit
       name: chaucergroup
+    - tenant: kyndryl
+      region: wd5
+      site: KyndrylEarlyCareers
+      type: for_profit
+      name: Kyndryl
+    - tenant: moffitt
+      region: wd108
+      site: Moffitt
+      type: hospital
+      name: Moffitt Cancer Center
+    - tenant: cincinnatichildrens
+      region: wd5
+      site: careersatcincinnatichildrens
+      type: hospital
+      name: Cincinnati Children's
+    - tenant: nationwidechildrens
+      region: wd5
+      site: NCHCareers
+      type: hospital
+      name: Nationwide Children's
+    - tenant: olemiss
+      region: wd12
+      site: External__Staff
+      type: university
+      name: University of Mississippi
   smartrecruiters:
     companies:
     - token: Wish
