@@ -93,3 +93,9 @@ def test_check_api_docs_flags_a_stale_path(tmp_path, monkeypatch):
     fake.write_text("See `/api/jobs` and `/api/totally/made/up` for details.\n")
     monkeypatch.setattr(mod, "DOCS", [fake])
     assert mod.main() == 1
+
+
+def test_check_api_docs_sees_included_router_paths():
+    """Newer FastAPI wraps include_router() routers as one path-less entry in
+    app.routes; the gate must still see /api/admin/* (mounted via a router)."""
+    assert "/api/admin/users" in _load_check_api_docs()._live_paths()

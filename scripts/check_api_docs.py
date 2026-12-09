@@ -41,11 +41,9 @@ def _live_paths() -> set[str]:
         from jobscout.api.main import app
     finally:
         sys.path.pop(0)
-    return {
-        _normalise(r.path)
-        for r in app.routes
-        if getattr(r, "path", "").startswith("/api/")
-    }
+    # The OpenAPI schema, not app.routes: newer FastAPI keeps an included
+    # router (e.g. /api/admin) as one path-less entry in app.routes.
+    return {_normalise(p) for p in app.openapi()["paths"] if p.startswith("/api/")}
 
 
 def _referenced_paths(text: str) -> set[str]:
