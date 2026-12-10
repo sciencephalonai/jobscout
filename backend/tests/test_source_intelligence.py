@@ -31,3 +31,23 @@ def test_estimated_date_is_never_presented_as_posted() -> None:
         posted_date_est=True,
     )
     assert job.freshness_kind == "estimated"
+
+
+def test_academic_titles_frontend_backend_lists_agree() -> None:
+    """ACADEMIC_TIER1_TITLES is hand-mirrored in TopNav.tsx (the frontend sends
+    it as extra search terms for cap-exempt profiles). The two literals must
+    stay identical — a silent drift changes what the two search paths cover."""
+    import re
+    from pathlib import Path
+
+    from jobscout.source_intelligence import ACADEMIC_TIER1_TITLES
+
+    tsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "TopNav.tsx").read_text()
+    m = re.search(r"const ACADEMIC_TIER1_TITLES = \[(.*?)\]", tsx, re.DOTALL)
+    assert m, "could not find ACADEMIC_TIER1_TITLES in TopNav.tsx"
+    frontend_titles = tuple(re.findall(r"'([^']+)'", m.group(1)))
+    assert frontend_titles == tuple(ACADEMIC_TIER1_TITLES), (
+        "TopNav.tsx ACADEMIC_TIER1_TITLES has drifted from source_intelligence.py:\n"
+        f"  backend : {list(ACADEMIC_TIER1_TITLES)}\n"
+        f"  frontend: {list(frontend_titles)}"
+    )

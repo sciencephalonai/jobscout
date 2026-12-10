@@ -1,0 +1,40 @@
+{
+  "added_count": 314,
+  "added_preview": [
+    "workday/2020companies/wd1/external_careers",
+    "workday/3m/wd1/Search",
+    "workday/aaaie/wd1/CSAACareers2",
+    "workday/aaamidatlantic/wd5/aaamidatlantic",
+    "workday/aamc/wd5/AAMC",
+    "workday/aba/wd1/aba",
+    "workday/abbluecross/wd3/careers",
+    "workday/abbott/wd5/abbottcareers2",
+    "workday/abcfinancial/wd5/abcfinancialservices",
+    "workday/abcsupply/wd1/abcsupplycareers",
+    "workday/abglobal/wd1/alliancebernsteincareers",
+    "workday/abinbev/wd1/USA",
+    "workday/academy/wd1/careers",
+    "workday/accenture/wd103/avanadecareers",
+    "workday/accuray/wd5/External",
+    "workday/ace/wd5/careers",
+    "workday/acehardware/wd1/External",
+    "workday/acg/wd1/Careers",
+    "workday/acrisure/wd1/Acrisure",
+    "workday/acs/wd5/acscan"
+  ],
+  "appended_live_jobs": 314,
+  "cache_dir": "reports/extract-ats-cache-workday",
+  "csv": "COMBINED_workday.csv",
+  "resume": {
+    "command": "python scripts/extract_ats_from_urls.py --csv COMBINED_workday.csv --cache-dir reports/extract-ats-cache-workday --report reports/extract-ats-workday-2026-12-06.json --workers 1 --resume --write",
+    "note": "Cache is local under reports/extract-ats-cache-workday (not committed). Remaining rows will probe slowly because myworkdayjobs.com returns 429s; keep workers at 1."
+  },
+  "sheet_rows": 1610,
+  "status": "partial_resumable",
+  "validated_rows": 318,
+  "validated_so_far": {
+    "dead": 2,
+    "live_jobs": 314,
+    "live_zero": 2
+  }
+}

@@ -1,5 +1,22 @@
 # JobScout — Honest Status Audit
 
+> ## ⚠️ MAJOR KNOWN ISSUE (open — blocks hosting / public deploy)
+> `POST /api/search/run`, `POST /api/enrich/run` and the `/api/companies` write routes
+> (`POST /api/companies`, `/refresh`, `/discover`, `/sync-from-seed`, `/export-to-seed`, `/validate`,
+> `/parse-url`) have **no admin check**. Once hosted, any signed-in user can start ingestion and spend
+> the shared API quota, or rewrite the shared company registry. Local single-user use is unaffected.
+> Details + fix direction: [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md). Roadmap item M7.
+
+> **Update (2026-12-09 — upstream PR #2 merged):** `main` now contains upstream's Auth0 + Supabase hosting,
+> Postgres store, LaTeX resume engine and metrics dashboards merge commit; nothing was lost on either side.
+> Hosting is env-gated: with no Auth0/Postgres/Supabase variables set the app is still one local user on
+> DuckDB + local files. Verified locally on Python 3.11 with latest deps: ruff clean, mypy 0 issues,
+> pytest 885 passed / 7 skipped; the 7 gated tests (real Postgres 16 in Docker, real xelatex + pandoc
+> build) pass when those tools are present. The API-docs drift gate was blind to router-mounted routes on
+> current FastAPI; fixed. `docs/api.md` is a full endpoint table again. A fresh install could not start
+> against docker-compose's Weaviate 1.27 because `weaviate-client` 4.25 requires 1.32+; the client is
+> pinned `<4.25` (see `docs/KNOWN_ADVISORIES.md`).
+
 > **Update (ingest efficiency — stop re-embedding duplicates):** "500 budget but index only grew +4" was a
 > real bug: `_run_ingestion` ("Get latest jobs") reused enrichment for already-indexed jobs but **still
 > re-embedded + re-upserted them**, burning the daily Gemini embed budget on the ~1,290 jobs you already

@@ -12,13 +12,18 @@ import pytest
 
 from jobscout.adapters.ashby import AshbyAdapter
 from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.breezy import BreezyAdapter
 from jobscout.adapters.greenhouse import GreenhouseAdapter, normalize_company_entries
 from jobscout.adapters.jobrightai import JobrightAIAdapter
 from jobscout.adapters.lever import LeverAdapter
+from jobscout.adapters.personio import PersonioAdapter
+from jobscout.adapters.polymer import PolymerAdapter
 from jobscout.adapters.recruitee import RecruiteeAdapter
 from jobscout.adapters.rippling import RipplingAdapter
 from jobscout.adapters.rss import RssAdapter
 from jobscout.adapters.smartrecruiters import SmartRecruitersAdapter
+from jobscout.adapters.teamtailor import TeamtailorAdapter
+from jobscout.adapters.trakstar_hire import TrakstarHireAdapter
 from jobscout.adapters.workable import WorkableAdapter
 from jobscout.adapters.workday import WorkdayAdapter, parse_workday_detail
 from jobscout.enrich import derive_cap_exempt
@@ -458,6 +463,325 @@ def test_recruitee_keyword_filter_excludes():
     assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
 
 
+# ── Breezy ────────────────────────────────────────────────────────────────────
+
+def test_breezy_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the real {slug}.breezy.hr/json?verbose=true response
+    # (confirmed live against sandbox.breezy.hr while building this adapter).
+    payload = [{
+        "id": "fe21a80b0ca2",
+        "name": "Director of Finance",
+        "url": "https://acme.breezy.hr/p/fe21a80b0ca2-director-of-finance",
+        "published_date": "2026-09-10T20:28:24.075Z",
+        "location": {"name": "Williamsburg, VA", "is_remote": False},
+        "description": "<p>Own the books</p>",
+    }]
+    adapter = BreezyAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["finance"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Director of Finance"
+    assert j["company"] == "acme"
+    assert j["url"].startswith("https://acme.breezy.hr/")
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "fe21a80b0ca2"
+    assert j["description"] and "Own the books" in j["description"]
+    assert j["location"] == "Williamsburg, VA"
+    assert "remote" not in j  # is_remote False, location doesn't say remote either
+
+
+def test_breezy_remote_flag_from_is_remote():
+    payload = [{
+        "id": "1", "name": "Remote Engineer",
+        "url": "https://acme.breezy.hr/p/1-remote-engineer",
+        "published_date": "2026-09-10T20:28:24.075Z",
+        "location": {"name": "Anywhere (US)", "is_remote": True},
+    }]
+    adapter = BreezyAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_breezy_keyword_filter_excludes_nonmatching():
+    payload = [{"id": "1", "name": "Chef",
+                "url": "https://x.breezy.hr/p/1-chef",
+                "published_date": "2026-05-01T12:00:00.000Z"}]
+    adapter = BreezyAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_breezy_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    payload = [{"id": "1", "name": "Old Role",
+                "url": "https://x.breezy.hr/p/1-old-role",
+                "published_date": "2020-01-01T00:00:00.000Z"}]
+    adapter = BreezyAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpGet(payload))) == []
+
+
+def test_breezy_malformed_posting_is_skipped_not_raised():
+    # Missing both title and url — must be dropped, not crash the whole board.
+    payload = [{"id": "1"}]
+    adapter = BreezyAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Teamtailor ────────────────────────────────────────────────────────────────
+
+def test_teamtailor_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL {subdomain}.teamtailor.com/jobs.json response
+    # (JSON Feed v1.1 + Teamtailor's own _jobposting schema.org extension;
+    # confirmed live against signicat.teamtailor.com/jobs.json).
+    payload = {
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [{
+            "id": "624b0d97-7996-4432-9fe5-1f1cc3cc501c",
+            "title": "Java Cloud & DevOps Engineer",
+            "url": "https://acme.teamtailor.com/jobs/8370976-java-cloud-devops-engineer",
+            "date_published": "2026-09-14T09:15:47+02:00",
+            "content_html": "<p>Build the cloud &amp; DevOps stack</p>",
+            "_jobposting": {
+                "jobLocation": [{"address": {"addressLocality": "Enschede", "addressCountry": "NL"}}],
+            },
+        }],
+    }
+    adapter = TeamtailorAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Java Cloud & DevOps Engineer"
+    assert j["company"] == "acme"
+    assert j["url"].startswith("https://acme.teamtailor.com/")
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "624b0d97-7996-4432-9fe5-1f1cc3cc501c"
+    assert j["description"] and "cloud & DevOps" in j["description"]
+    assert j["location"] == "Enschede, NL"
+    assert "remote" not in j
+
+
+def test_teamtailor_remote_flag_inferred_from_location():
+    payload = {"items": [{
+        "id": "1", "title": "Remote Engineer",
+        "url": "https://acme.teamtailor.com/jobs/1-remote-engineer",
+        "date_published": "2026-09-14T09:15:47+02:00",
+        "_jobposting": {"jobLocation": [{"address": {"addressLocality": "Remote", "addressCountry": ""}}]},
+    }]}
+    adapter = TeamtailorAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_teamtailor_keyword_filter_excludes_nonmatching():
+    payload = {"items": [{"id": "1", "title": "Chef",
+                           "url": "https://x.teamtailor.com/jobs/1-chef",
+                           "date_published": "2026-05-01T12:00:00+00:00"}]}
+    adapter = TeamtailorAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_teamtailor_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    payload = {"items": [{"id": "1", "title": "Old Role",
+                           "url": "https://x.teamtailor.com/jobs/1-old-role",
+                           "date_published": "2020-01-01T00:00:00+00:00"}]}
+    adapter = TeamtailorAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpGet(payload))) == []
+
+
+def test_teamtailor_malformed_posting_is_skipped_not_raised():
+    payload = {"items": [{"id": "1"}]}  # missing title and url
+    adapter = TeamtailorAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Personio ──────────────────────────────────────────────────────────────────
+
+_PERSONIO_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+<position>
+    <id>1834171</id>
+    <office>Munich</office>
+    <name>Staff Software Engineer</name>
+    <jobDescriptions>
+        <jobDescription>
+            <name>The Role</name>
+            <value><![CDATA[<p>Build &amp; scale things</p>]]></value>
+        </jobDescription>
+    </jobDescriptions>
+    <createdAt>2026-09-14T09:15:47+00:00</createdAt>
+</position>
+</workzag-jobs>"""
+
+
+def test_personio_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL {company}.jobs.personio.de/xml?language=en response
+    # (confirmed live). No url field in the feed — the job-detail URL is
+    # CONSTRUCTED from the company subdomain + id (verified: a GET against
+    # that constructed path 307-redirects to the real canonical job page).
+    adapter = PersonioAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpText(_PERSONIO_XML)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Staff Software Engineer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://acme.jobs.personio.de/job/1834171"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "1834171"
+    assert j["description"] and "Build & scale things" in j["description"]
+    assert j["location"] == "Munich"
+
+
+def test_personio_keyword_filter_excludes_nonmatching():
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search(["chef"], None, 5, None, FakeHttpText(_PERSONIO_XML))) == []
+
+
+def test_personio_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    adapter = PersonioAdapter(companies=["x"])
+    since = datetime(2027, 1, 1, tzinfo=UTC)  # after the fixture's createdAt
+    assert list(adapter.search([], None, 5, since, FakeHttpText(_PERSONIO_XML))) == []
+
+
+def test_personio_malformed_xml_is_skipped_not_raised():
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpText("<not-xml"))) == []
+
+
+def test_personio_position_missing_name_is_skipped_not_raised():
+    xml = """<workzag-jobs><position><id>1</id></position></workzag-jobs>"""
+    adapter = PersonioAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpText(xml))) == []
+
+
+# ── Trakstar Hire (Recruiterbox) ──────────────────────────────────────────────
+
+def test_trakstar_hire_parses_real_shape_and_stamps_employer_type():
+    # Shape mirrors the REAL jsapi.recruiterbox.com/v1/openings response
+    # (confirmed live against a real client_name). No date field anywhere in
+    # the feed — posted_date is always None here, by design (see the
+    # adapter's module docstring), so `since` filtering is a documented no-op.
+    payload = {
+        "meta": {"offset": 0, "limit": 20, "total": 1},
+        "objects": [{
+            "id": "fk0xza5", "title": "Backend Engineer",
+            "description": "<p>Ship &amp; own services</p>",
+            "location": {"city": "Austin", "state": "TX", "country": "US"},
+            "hosted_url": "https://acme.hire.trakstar.com/jobs/fk0xza5/",
+            "allows_remote": False,
+        }],
+    }
+    adapter = TrakstarHireAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload)))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Backend Engineer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://acme.hire.trakstar.com/jobs/fk0xza5/"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "fk0xza5"
+    assert j["description"] and "Ship & own services" in j["description"]
+    assert j["location"] == "Austin, TX, US"
+    assert j["posted_date"] is None
+    assert "remote" not in j
+
+
+def test_trakstar_hire_remote_flag_from_allows_remote():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1},
+               "objects": [{"id": "1", "title": "Remote Engineer",
+                            "hosted_url": "https://acme.hire.trakstar.com/jobs/1/",
+                            "allows_remote": True}]}
+    adapter = TrakstarHireAdapter(companies=["acme"])
+    jobs = list(adapter.search([], None, 5, None, FakeHttpGet(payload)))
+    assert jobs[0]["remote"] == "remote"
+
+
+def test_trakstar_hire_keyword_filter_excludes_nonmatching():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1},
+               "objects": [{"id": "1", "title": "Chef",
+                            "hosted_url": "https://x.hire.trakstar.com/jobs/1/"}]}
+    adapter = TrakstarHireAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, FakeHttpGet(payload))) == []
+
+
+def test_trakstar_hire_malformed_posting_is_skipped_not_raised():
+    payload = {"meta": {"offset": 0, "limit": 20, "total": 1}, "objects": [{"id": "1"}]}
+    adapter = TrakstarHireAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpGet(payload))) == []
+
+
+# ── Polymer ───────────────────────────────────────────────────────────────────
+
+def test_polymer_list_plus_detail():
+    # Shape mirrors the REAL api.polymer.co/v1/hire/organizations/{slug}/jobs
+    # (list) and .../jobs/{id} (detail) responses (confirmed live) — the list
+    # endpoint has no description, matching WorkdayAdapter's own two-phase
+    # list-then-detail shape in this same package.
+    list_payload = {"items": [{
+        "id": 30084, "title": "Back End Developer",
+        "display_location": "Phoenix, AZ",
+        "job_post_url": "https://jobs.polymer.co/acme/30084",
+        "published_at": "2026-09-14T09:15:47.000Z",
+        "remoteness_pretty": "Remote friendly",
+    }], "meta": {"total": 1}}
+    detail_payload = {"id": 30084, "description": "<p>Ship &amp; own backend services</p>"}
+    adapter = PolymerAdapter(companies=[{"token": "acme", "type": "nonprofit"}])
+    jobs = list(adapter.search(
+        ["developer"], None, 5, None, FakeHttpListThenDetail(list_payload, detail_payload),
+    ))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["title"] == "Back End Developer"
+    assert j["company"] == "acme"
+    assert j["url"] == "https://jobs.polymer.co/acme/30084"
+    assert j["employer_type"] == "nonprofit"
+    assert j["source_job_id"] == "30084"
+    assert j["description"] and "Ship & own backend services" in j["description"]
+    assert j["location"] == "Phoenix, AZ"
+    assert j["remote"] == "remote"  # "Remote friendly" substring match
+
+
+def test_polymer_keyword_filter_excludes_nonmatching_without_detail_call():
+    # The keyword filter runs BEFORE the detail call — a non-matching title
+    # must never spend the extra request.
+    list_payload = {"items": [{"id": 1, "title": "Chef",
+                                "job_post_url": "https://jobs.polymer.co/x/1",
+                                "published_at": "2026-05-01T12:00:00.000Z"}],
+                     "meta": {"total": 1}}
+
+    class _NoDetailCall:
+        def get(self, url, params=None, *, api_source=False):
+            if "/jobs/1" in url and url.rstrip("/").endswith("/1"):
+                raise AssertionError("detail call made for a keyword-filtered-out posting")
+            return FakeResp(list_payload)
+
+    adapter = PolymerAdapter(companies=["x"])
+    assert list(adapter.search(["engineer"], None, 5, None, _NoDetailCall())) == []
+
+
+def test_polymer_since_filter_drops_old_postings():
+    from datetime import UTC, datetime
+
+    list_payload = {"items": [{"id": 1, "title": "Old Role",
+                                "job_post_url": "https://jobs.polymer.co/x/1",
+                                "published_at": "2020-01-01T00:00:00.000Z"}],
+                     "meta": {"total": 1}}
+    adapter = PolymerAdapter(companies=["x"])
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert list(adapter.search([], None, 5, since, FakeHttpListThenDetail(list_payload, {}))) == []
+
+
+def test_polymer_malformed_posting_is_skipped_not_raised():
+    list_payload = {"items": [{"id": 1}], "meta": {"total": 1}}  # missing title/url
+    adapter = PolymerAdapter(companies=["x"])
+    assert list(adapter.search([], None, 5, None, FakeHttpListThenDetail(list_payload, {}))) == []
+
+
 # ── SmartRecruiters ───────────────────────────────────────────────────────────
 
 def test_smartrecruiters_list_plus_detail():
@@ -698,3 +1022,127 @@ def test_himalayas_parses_filters_and_unescapes_real_shape():
     assert r["company"] == "Acme"
     assert r["remote"] == "remote"
     assert "&amp;" not in (r["description"] or "")  # html entities unescaped
+
+
+# ── Workday: multi-tenant PARALLEL path (Round 6 Sprint B) ────────────────────
+# The len(self.tenants) > 1 branch was shipped with zero test coverage — every
+# existing test above passes exactly one tenant and only exercises the
+# sequential _search_one_tenant path.
+
+@pytest.fixture(autouse=True)
+def _reset_tenant_client_tally():
+    """Every Workday-multi-tenant test starts with a clean close() tally —
+    structural, not per-test discipline."""
+    _FakeTenantClient._closed = 0
+    yield
+    _FakeTenantClient._closed = 0
+
+
+class _FakeTenantClient:
+    """post() serves one tenant's listing then empties; get() a detail blob.
+    Records close() so the leak-regression test can assert it fired."""
+
+    _closed = 0  # class-level tally, reset by the autouse fixture above
+
+    def __init__(self):
+        self.post_calls = 0
+
+    def close(self):
+        # Write on _FakeTenantClient specifically (not type(self)) so a
+        # subclass fake still bumps the one counter the tests assert on.
+        _FakeTenantClient._closed += 1
+
+    def post(self, url, json=None, *, api_source=False, headers=None):
+        self.post_calls += 1
+        if self.post_calls == 1:
+            # externalPath carries the tenant so the test can tell them apart.
+            tenant = url.split("/wday/cxs/")[1].split("/")[0]
+            return FakeResp({"total": 1, "jobPostings": [{
+                "title": "Data Engineer",
+                "externalPath": f"/job/City/{tenant}_R1",
+                "locationsText": "New York, NY",
+                "postedOn": "Posted 1 Day Ago",
+                "bulletFields": [f"{tenant}_R1"],
+            }]})
+        return FakeResp({"total": 0, "jobPostings": []})
+
+    def get(self, url, params=None, *, api_source=False):
+        return FakeResp({"jobPostingInfo": {"jobDescription": "<p>x</p>"}})
+
+
+def _two_tenants():
+    return [
+        {"tenant": "alpha", "region": "wd1", "site": "AlphaCareers", "type": "for_profit"},
+        {"tenant": "bravo", "region": "wd5", "site": "BravoCareers", "type": "for_profit"},
+    ]
+
+
+def test_workday_multi_tenant_actually_runs_concurrently(monkeypatch):
+    """Prove the parallel branch is PARALLEL: both tenants' first post() must
+    be in flight at the same time. A threading.Barrier(2) that both workers
+    have to reach only passes if they run concurrently — a sequential loop
+    times out on the barrier."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=3)
+
+    class _BarrierClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            if self.post_calls == 0:
+                barrier.wait()  # BrokenBarrierError if the other worker never arrives
+            return super().post(url, json=json, api_source=api_source, headers=headers)
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _BarrierClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert {j["source_job_id"] for j in jobs} == {"alpha_R1", "bravo_R1"}
+
+
+def test_workday_multi_tenant_closes_every_worker_client(monkeypatch):
+    """Leak regression: the per-tenant CompliantHttpClient is created inside the
+    worker and must be closed there — one close() per tenant."""
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _FakeTenantClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert _FakeTenantClient._closed == 2, "expected one client.close() per tenant"
+
+
+def test_workday_multi_tenant_one_failing_tenant_isolated(monkeypatch):
+    """One tenant failing must not sink the others AND its client is still
+    closed (the `finally` exists for exactly this path). `_search_one_tenant`
+    catches its own HTTP errors, so a raising `post()` on bravo just yields
+    nothing for bravo while alpha's jobs still come back."""
+    class _MixedClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            if "/bravo/" in url:
+                raise RuntimeError("bravo tenant is down")
+            return super().post(url, json=json, api_source=api_source, headers=headers)
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _MixedClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 100, None, http=object()))
+    assert {j["source_job_id"] for j in jobs} == {"alpha_R1"}, \
+        "alpha's jobs survive; bravo (raising) contributes none"
+    assert _FakeTenantClient._closed == 2, "both clients closed, including the failing tenant's"
+
+
+def test_workday_multi_tenant_respects_results_wanted_across_tenants(monkeypatch):
+    """results_wanted caps the total yielded even though each tenant fetches
+    its own list and the caller drains across interleaved futures."""
+    class _ManyJobsClient(_FakeTenantClient):
+        def post(self, url, json=None, *, api_source=False, headers=None):
+            self.post_calls += 1
+            if self.post_calls == 1:
+                tenant = url.split("/wday/cxs/")[1].split("/")[0]
+                return FakeResp({"total": 5, "jobPostings": [
+                    {"title": "Data Engineer", "externalPath": f"/job/C/{tenant}_R{n}",
+                     "locationsText": "New York, NY", "postedOn": "Posted 1 Day Ago",
+                     "bulletFields": [f"{tenant}_R{n}"]}
+                    for n in range(5)
+                ]})
+            return FakeResp({"total": 0, "jobPostings": []})
+
+    monkeypatch.setattr("jobscout.adapters.workday.CompliantHttpClient", _ManyJobsClient)
+    adapter = WorkdayAdapter(tenants=_two_tenants())
+    jobs = list(adapter.search(["engineer"], None, 3, None, http=object()))
+    assert len(jobs) == 3, "results_wanted=3 must cap the cross-tenant total"

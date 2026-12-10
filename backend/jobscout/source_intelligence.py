@@ -17,7 +17,8 @@ SourceKind = Literal["primary", "government", "curated", "aggregator", "scraper"
 # source for both screening and the application link.
 PRIMARY_SOURCES = frozenset({
     "greenhouse", "lever", "ashby", "workable", "workday", "rippling",
-    "recruitee", "smartrecruiters",
+    "recruitee", "smartrecruiters", "breezy", "teamtailor", "personio",
+    "trakstar_hire", "polymer",
 })
 GOVERNMENT_SOURCES = frozenset({"usajobs"})
 # Community-curated feeds whose records link straight to the employer's ATS
@@ -26,6 +27,39 @@ GOVERNMENT_SOURCES = frozenset({"usajobs"})
 # tiebreaks to primaries but count as direct for filtering.
 CURATED_SOURCES = frozenset({"simplify"})
 SCRAPER_SOURCES = frozenset({"jobspy"})
+# Keyword-search aggregators. Each now issues one real query per role-type
+# keyword (see adzuna.py's search() docstring for why this isn't threaded).
+# Excluded from the profile "For You" refill for a long time — these are a
+# real discovery source (Adzuna alone returns tens of thousands of US
+# results per query) and also feed /api/companies/discover, which mines new
+# Greenhouse/Lever/Ashby companies out of aggregator results. Leaving them
+# out of the refill was starving both discovery paths at once.
+AGGREGATOR_SOURCES = frozenset({
+    "adzuna", "arbeitnow", "jobicy", "remoteok", "remotive", "workingnomads",
+    "themuse",
+})
+
+# Tier 1 academic/research-lab title variants (from a private
+# research-track search prompt). Real title variants for work a
+# generic "data scientist"/"software engineer" keyword search never surfaces —
+# universities and research institutes post under these titles, not the
+# industry ones. Fed as extra search terms for cap-exempt-preferring profiles;
+# the existing fail-open role-family gate (_is_profile_candidate) still applies,
+# so this only adds recall, it can't cause a false drop elsewhere.
+ACADEMIC_TIER1_TITLES = (
+    "research data analyst",
+    "research programmer",
+    "research software developer",
+    "research software engineer",
+    "research computing facilitator",
+    "research computing consultant",
+    "scientific software developer",
+    "analytics engineer research",
+    "ai research assistant",
+    "ml research assistant",
+    "statistical programmer",
+    "research data scientist",
+)
 
 
 def source_kind(source: str | None) -> SourceKind:

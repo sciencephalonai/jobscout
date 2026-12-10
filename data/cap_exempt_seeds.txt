@@ -34,6 +34,30 @@ carnegie mellon
 johns hopkins
 duke
 northwestern
+# --- Added for the AI/ML/data-science research-lab track (see
+# the private research-track search prompt):
+# R1 universities with heavy CS/AI/ML research output, where Tier 1 titles
+# (Research Data Analyst, Research Software Engineer, etc.) actually get
+# posted. Unverified — 404-skips per the header note above.
+university of maryland
+massachusetts institute of technology
+university of california berkeley
+georgia institute of technology
+university of washington
+university of texas at austin
+university of michigan
+university of illinois urbana-champaign
+harvard
+california institute of technology
+university of southern california
+university of california los angeles
+university of california san diego
+university of wisconsin-madison
+purdue
+university of pennsylvania
+brown university
+university of massachusetts amherst
+new york university
 # --- Academic medical centers / hospitals (Workday/iCIMS) ---
 newyork-presbyterian
 nyu langone

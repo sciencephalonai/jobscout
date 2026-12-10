@@ -32,3 +32,45 @@ def test_distinct_roles_untouched():
     out = _dedupe_jobs(jobs)
     assert len(out) == 2
     assert all(j.duplicate_count == 0 for j in out)
+
+
+def test_collapses_fuzzy_title_variant_same_company():
+    """Cosmetic phrasing differences beyond normalize_title's own pass
+    (whitespace/casing/punctuation) — e.g. "Sr." vs "Senior" — still collapse
+    within the same company."""
+    jobs = [
+        _job("a", "jobspy", "Sr. Software Engineer", "Acme"),
+        _job("b", "greenhouse", "Senior Software Engineer", "Acme"),
+    ]
+    out = _dedupe_jobs(jobs)
+    assert len(out) == 1
+    assert out[0].source == "greenhouse"
+    assert out[0].duplicate_count == 1
+
+
+def test_fuzzy_title_never_merges_across_different_companies():
+    """Company match stays exact even when titles are near-identical — two
+    real companies with similar postings must never collapse into one."""
+    jobs = [
+        _job("a", "greenhouse", "Software Engineer", "Acme Inc"),
+        _job("b", "greenhouse", "Software Engineer", "Acme Robotics"),
+    ]
+    out = _dedupe_jobs(jobs)
+    assert len(out) == 2
+    assert all(j.duplicate_count == 0 for j in out)
+
+
+def test_pathologically_long_identical_titles_still_collapse():
+    """Regression: the exact-equality fast path must be length-capped the
+    same as the fuzzy-ratio fallback. Titles this long never occur in real
+    data — the cap exists to bound cost against a malformed/adversarial
+    source sending many huge identical titles for one company; this proves
+    that path still collapses correctly instead of silently skipping the cap."""
+    long_title = "Senior Software Engineer " * 50  # far past the 200-char cap
+    jobs = [
+        _job("a", "jobspy", long_title, "Acme"),
+        _job("b", "greenhouse", long_title, "Acme"),
+    ]
+    out = _dedupe_jobs(jobs)
+    assert len(out) == 1
+    assert out[0].duplicate_count == 1

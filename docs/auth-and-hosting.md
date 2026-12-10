@@ -1,7 +1,7 @@
 # Authentication & hosting (Auth0 + Supabase)
 
 JobScout runs as a single local user out of the box. To host it for multiple users it
-uses the same split as the Leelaa project: **Auth0** for identity and **Supabase** for
+uses a common split: **Auth0** for identity and **Supabase** for
 the database (Postgres) and file storage. Everything is env-gated — with none of the
 variables set, behavior is byte-identical to the local single-user app, and the vector
 DB (Weaviate) is unchanged in every mode.

@@ -8,8 +8,8 @@
 // flow (per-bullet diff with accept/reject; 1 LLM call per use).
 import { useState, type ReactNode } from 'react'
 import {
-  Briefcase, Certificate, GraduationCap, GithubLogo, Lightning, LinkSimple,
-  Medal, Newspaper, PencilSimple, Plus, Rocket, Sparkle, Trash,
+  Briefcase, CaretDown, CaretUp, Certificate, DotsSixVertical, GraduationCap, GithubLogo,
+  Lightning, LinkSimple, Medal, Newspaper, PencilSimple, Plus, Rocket, Sparkle, Trash,
 } from '@phosphor-icons/react'
 import type {
   AchievementEntry, CertificationEntry, CustomSection, EducationEntry, ExperienceEntry,
@@ -185,6 +185,22 @@ function EntriesModal<T>({
   const [items, setItems] = useState<T[]>(() => (entries.length ? structuredClone(entries) : [blank()]))
   const [sel, setSel] = useState(0)
   const allValid = items.every(valid)
+  // Round 10 backlog item: drag-reorder for every structured-entry list
+  // (education/experience/projects/certifications/publications/
+  // achievements/custom sections all funnel through this one shared
+  // modal, so fixing it here covers all of them at once). Native HTML5
+  // drag-and-drop — no new dependency for a plain list reorder.
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const reorder = (from: number, to: number) => {
+    if (from === to) return
+    setItems((p) => {
+      const next = [...p]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
+    setSel((v) => (v === from ? to : v > from && v <= to ? v - 1 : v < from && v >= to ? v + 1 : v))
+  }
 
   return (
     <Modal
@@ -203,11 +219,28 @@ function EntriesModal<T>({
       <div className="flex gap-4">
         <div className="w-44 shrink-0 border-r border-slate-100 pr-3">
           <div className="space-y-0.5">
+            {items.length > 1 && (
+              <p className="mb-1 px-2 text-[0.65rem] text-slate-400">Drag to reorder</p>
+            )}
             {items.map((e, i) => (
-              <button key={i} type="button" onClick={() => setSel(i)} title={label(e, i) || `Item ${i + 1}`}
-                className={`control-focus block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs font-medium ${i === sel ? 'bg-slate-100 text-ink' : 'text-slate-500 hover:bg-slate-50'}`}>
-                {label(e, i) || `Item ${i + 1}`}
-              </button>
+              <div key={i}
+                onDragOver={(ev) => { ev.preventDefault() }}
+                onDrop={(ev) => { ev.preventDefault(); if (dragFrom !== null) reorder(dragFrom, i); setDragFrom(null) }}
+                className={`flex items-center gap-0.5 rounded-lg ${dragFrom === i ? 'opacity-40' : ''}`}>
+                {items.length > 1 && (
+                  <span draggable
+                    onDragStart={() => setDragFrom(i)}
+                    onDragEnd={() => setDragFrom(null)}
+                    title="Drag to reorder"
+                    className="shrink-0 cursor-grab touch-none text-slate-300 hover:text-slate-500 active:cursor-grabbing">
+                    <DotsSixVertical size={14} weight="bold" />
+                  </span>
+                )}
+                <button type="button" onClick={() => setSel(i)} title={label(e, i) || `Item ${i + 1}`}
+                  className={`control-focus block min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 text-left text-xs font-medium ${i === sel ? 'bg-slate-100 text-ink' : 'text-slate-500 hover:bg-slate-50'}`}>
+                  {label(e, i) || `Item ${i + 1}`}
+                </button>
+              </div>
             ))}
           </div>
           <button type="button" onClick={() => { setItems((p) => [...p, blank()]); setSel(items.length) }}
@@ -220,11 +253,30 @@ function EntriesModal<T>({
             <>
               <div className="mb-3 flex items-center justify-between">
                 <p className="text-xs font-semibold text-slate-400">Item {sel + 1} of {items.length}</p>
-                <button type="button" aria-label="Delete item"
-                  onClick={() => { setItems((p) => p.filter((_, j) => j !== sel)); setSel((v) => Math.max(0, v - 1)) }}
-                  className="control-focus rounded-lg p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-500">
-                  <Trash size={14} />
-                </button>
+                <div className="flex items-center gap-1">
+                  {items.length > 1 && (
+                    <>
+                      {/* Keyboard/screen-reader-reachable reorder, alongside
+                          the sidebar's drag handles — drag alone would
+                          exclude anyone not using a mouse/touch pointer. */}
+                      <button type="button" aria-label="Move item up" disabled={sel === 0}
+                        onClick={() => reorder(sel, sel - 1)}
+                        className="control-focus rounded-lg p-1.5 text-slate-300 hover:bg-slate-50 hover:text-ink disabled:opacity-30">
+                        <CaretUp size={14} />
+                      </button>
+                      <button type="button" aria-label="Move item down" disabled={sel === items.length - 1}
+                        onClick={() => reorder(sel, sel + 1)}
+                        className="control-focus rounded-lg p-1.5 text-slate-300 hover:bg-slate-50 hover:text-ink disabled:opacity-30">
+                        <CaretDown size={14} />
+                      </button>
+                    </>
+                  )}
+                  <button type="button" aria-label="Delete item"
+                    onClick={() => { setItems((p) => p.filter((_, j) => j !== sel)); setSel((v) => Math.max(0, v - 1)) }}
+                    className="control-focus rounded-lg p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-500">
+                    <Trash size={14} />
+                  </button>
+                </div>
               </div>
               {renderForm(items[sel], (next) => setItems((p) => p.map((x, j) => (j === sel ? next : x))), sel)}
             </>

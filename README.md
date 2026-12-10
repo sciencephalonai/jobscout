@@ -25,15 +25,16 @@ JobScout runs as a single local user on DuckDB + local files. Setup: [`docs/auth
 ## What it does (at a glance)
 
 ```
-            ┌──────────── sources (18 adapters) ────────────┐
+            ┌──────────── sources (26 adapters) ────────────┐
             │  ATS boards: Greenhouse, Lever, Ashby, Workday, │
-            │  Workable, Rippling, Recruitee, SmartRecruiters │
-            │  Aggregators: Adzuna, Remotive, RemoteOK, ...   │
+            │  Workable, Rippling, Recruitee, SmartRecruiters,│
+            │  BreezyHR, Teamtailor, Personio, Polymer, ...   │
+            │  Aggregators (off by default): Adzuna, ...      │
             └───────────────────────┬────────────────────────┘
                                      ▼
    normalize → US filter → DeepSeek enrich → Gemini embed → store
                                      ▼
-              Weaviate Cloud (jobs + vectors) + DuckDB (state)
+     Weaviate (jobs + vectors) + DuckDB or Postgres (state)
                                      ▼
         FastAPI  ───────────────►  React UI (Jobs / Shortlist /
                                     Applied / Companies / Match / Profiles)
@@ -64,7 +65,7 @@ cp env.example .env        # the app reads ".env" (with the dot)
 docker-compose up -d
 
 # 4. Backend (from repo root — sources.yaml is resolved from the CWD)
-uvicorn backend.jobscout.api.main:app --reload      # http://localhost:8000  (docs at /docs)
+uvicorn backend.jobscout.api.main:app --reload      # http://localhost:8001  (Swagger at /docs)
 
 # 5. Frontend (second terminal)
 cd frontend && npm install && npm run dev            # http://localhost:5173
@@ -116,7 +117,8 @@ Full walkthrough with a sequence diagram: [docs/user-guide.md](docs/user-guide.m
 
 **How fetching works:** all enabled sources are fetched **in parallel** (one worker + one compliant
 HTTP client per source; per-domain rate limits and robots.txt still respected — `INGEST_FETCH_WORKERS`,
-default 6), while enrichment/embedding/writes stay on a single stream. The **For You** feed keeps
+code default 6, `env.example` ships 16), while enrichment/embedding/writes stay on a single stream;
+`INGEST_WRITE_PACE_SECONDS` (0.05 s) spaces out Weaviate writes so searches stay responsive mid-refresh. The **For You** feed keeps
 widening its freshness window (24h → 7d → 1m) until it has ~25 qualified recommendations (display cap
 50), and you can pin an exact window with the *Date posted* pill.
 
@@ -151,8 +153,10 @@ Exact tables + retention: [docs/data-and-storage.md](docs/data-and-storage.md).
 ## Hosting it for more than yourself
 
 JobScout runs today as a single local user, but the core is shaped for multi-user hosting **without a
-rewrite**: the database (DuckDB→Postgres), file storage (local→S3), authentication, and authorization are
-each behind a single swap seam, and per-account limits/quotas resolve through one entitlements function.
+rewrite**: the database (DuckDB→Postgres), file storage (local→Supabase Storage), authentication (Auth0),
+and authorization are each behind a single swap seam, and per-account limits/quotas resolve through one
+entitlements function. The Postgres store, Supabase Storage and Auth0 login are built and env-gated —
+see [docs/auth-and-hosting.md](docs/auth-and-hosting.md).
 
 - **Operator console** — the host monitors accounts and grants/revokes premium via `/api/admin/*` and the
   **Admin** tab (visible to `is_admin`). Per-account LLM/tailor/deep-match usage, storage, and traffic
@@ -160,7 +164,8 @@ each behind a single swap seam, and per-account limits/quotas resolve through on
 - **Guard rails** (rate limiting, upload/body-size caps, security headers, per-account quotas, auth
   enforcement) are **implemented but off by default** — flip them before exposing the app to untrusted
   users. The single source of truth is **[docs/pre-deployment-checklist.md](docs/pre-deployment-checklist.md)**
-  (part A: flags to flip; part B: Postgres/S3/auth/queue/billing/compliance to build).
+  (part A: flags to flip; part B: queue/billing/compliance still to build; Auth0, Postgres and Supabase
+  Storage are built and env-gated).
 
 ### Back up your jobs (Weaviate)
 
@@ -194,9 +199,11 @@ H-1B flags). See [docs/sources.md](docs/sources.md).
 ---
 
 ## Docs index
+- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — open defects; **MAJOR:** shared write routes lack an admin check (blocks hosting).
 - [docs/user-guide.md](docs/user-guide.md) — end-to-end how-to.
 - [docs/architecture.md](docs/architecture.md) — system + pipeline diagrams.
 - [docs/data-and-storage.md](docs/data-and-storage.md) — where everything is stored.
-- [docs/api.md](docs/api.md) — every REST endpoint.
-- [docs/sources.md](docs/sources.md) — the 18 adapters + discovery + compliance.
+- [docs/api.md](docs/api.md) — endpoint table (exact schemas: the live Swagger UI at `/docs`).
+- [docs/api-notes.md](docs/api-notes.md) — API design notes.
+- [docs/sources.md](docs/sources.md) — the 26 adapters + discovery + compliance.
 - [docs/configuration.md](docs/configuration.md) — `.env`, `sources.yaml`, scheduler, budgets.

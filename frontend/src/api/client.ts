@@ -21,7 +21,7 @@ export function buildQueryString(filters: JobFilters): string {
   // (e.g. ?source=adzuna&source=greenhouse). The backend OR's values within
   // each filter. Empty/undefined arrays are skipped entirely.
   const multiFields: (keyof JobFilters)[] = [
-    'remote', 'visa', 'source', 'company_size', 'exp', 'cap_exempt',
+    'remote', 'visa', 'source', 'company', 'company_size', 'exp', 'cap_exempt',
     'employer_type', 'security_clearance', 'category', 'employment_type',
   ]
   for (const field of multiFields) {
@@ -121,10 +121,43 @@ export function useJobs(
   const qs = buildQueryString(filters)
   return useQuery<JobsResponse, Error>({
     queryKey: ['jobs', filters],
-    queryFn: () => apiFetch<JobsResponse>(`/api/jobs${qs}`),
+    // Round 10 UX-latency fix: `signal` is TanStack Query's own abort
+    // signal for THIS query — it fires automatically when the query key
+    // changes again before the current fetch resolves (e.g. clicking two
+    // filter checkboxes in quick succession). Without wiring it through to
+    // `fetch`, the superseded request keeps running to completion in the
+    // background anyway — wasted backend work (each /api/jobs call is
+    // still 1-10 Weaviate round-trips) and a real (if rare) risk of a
+    // slow, stale response arriving AFTER a faster new one and clobbering
+    // it. `apiFetch` passes `signal` straight to the underlying `fetch`.
+    queryFn: ({ signal }) => apiFetch<JobsResponse>(`/api/jobs${qs}`, { signal }),
     enabled,
     placeholderData: keepPreviousData ? (prev) => prev : undefined,
     refetchInterval,
+  })
+}
+
+/**
+ * Round 9 S3-T2: "N new jobs since you loaded this view" for the browse-view
+ * banner. `buildQueryString` also emits filter fields `/api/jobs/count-since`
+ * doesn't declare (page, sort, …) — FastAPI ignores query params a route
+ * doesn't declare, so passing the same filters object as `useJobs` is safe
+ * and keeps the two queries' filter shape from drifting apart.
+ */
+export function useNewJobsCount(filters: JobFilters, since: string | null, enabled = true) {
+  return useQuery<number, Error>({
+    queryKey: ['jobs', 'count-since', filters, since],
+    queryFn: async () => {
+      // URLSearchParams (not hand-rolled `?`/`&` concatenation) so this stays
+      // consistent with buildQueryString's own encoding — a leading '?' from
+      // buildQueryString's output is stripped automatically by the constructor.
+      const params = new URLSearchParams(buildQueryString(filters))
+      params.set('since', since!)
+      const res = await apiFetch<{ count: number }>(`/api/jobs/count-since?${params.toString()}`)
+      return res.count
+    },
+    enabled: enabled && !!since,
+    refetchInterval: 45_000,
   })
 }
 
@@ -228,17 +261,63 @@ export function useDiscoverCompanies() {
 }
 
 /**
- * Trigger an incremental refresh of the enabled watchlist.
+ * Trigger an incremental refresh of the enabled watchlist. Pass `companies`
+ * (slugs or display names) to refresh only those instead of everything.
  */
 export function useRefreshCompanies() {
   const queryClient = useQueryClient()
-  return useMutation<{ status: string; companies: number; budget: number }, Error, { keywords?: string[]; budget?: number }>({
+  return useMutation<{ status: string; companies: number; budget: number }, Error, { keywords?: string[]; budget?: number; companies?: string[] }>({
     mutationFn: (body) =>
       apiFetch('/api/companies/refresh', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       queryClient.invalidateQueries({ queryKey: ['companies'] })
     },
+  })
+}
+
+/**
+ * "Seed -> backend": re-project sources.yaml + sources.discovered.yaml into
+ * the DuckDB registry right now, without a restart.
+ */
+export function useSyncCompaniesFromSeed() {
+  const queryClient = useQueryClient()
+  return useMutation<{ synced: number }, Error, void>({
+    mutationFn: () => apiFetch('/api/companies/sync-from-seed', { method: 'POST', body: '{}' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companies'] }),
+  })
+}
+
+/**
+ * "Backend -> seed": write every registry company not yet in source control
+ * into sources.discovered.yaml, so discover/manual-add survives a wipe.
+ */
+export function useExportCompaniesToSeed() {
+  return useMutation<{ count: number; added: string[] }, Error, void>({
+    mutationFn: () => apiFetch('/api/companies/export-to-seed', { method: 'POST', body: '{}' }),
+  })
+}
+
+/**
+ * Rename (or otherwise edit metadata on) an existing registry company.
+ * `POST /api/companies` is a real upsert — keyed by (ats, slug), calling it
+ * again for a company that already exists updates it in place rather than
+ * duplicating it. Reused here for renaming rather than adding a second
+ * endpoint the backend doesn't need.
+ *
+ * IMPORTANT: this is a full replace, not a merge — the backend builds a
+ * fresh `Company(...)` from exactly the fields in the request body, so any
+ * field NOT sent reverts to the model's default (silently wiping tier,
+ * open_roles, known_h1b_sponsor, etc.). Callers must pass the FULL existing
+ * `Company` object with only the changed field(s) overridden, not a sparse
+ * `{ats, slug, name}` patch.
+ */
+export function useUpdateCompany() {
+  const queryClient = useQueryClient()
+  return useMutation<{ company: Company; already_existed: boolean }, Error, Company>({
+    mutationFn: (company) =>
+      apiFetch('/api/companies', { method: 'POST', body: JSON.stringify(company) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companies'] }),
   })
 }
 
@@ -390,11 +469,13 @@ export function useDeepMatchTopN() {
 /**
  * Fetch the status of all configured sources.
  */
-export function useSourcesStatus() {
+export function useSourcesStatus(fast = false) {
   return useQuery<SourceStatus[], Error>({
     queryKey: ['sources', 'status'],
     queryFn: () => apiFetch<SourceStatus[]>('/api/sources/status'),
-    refetchInterval: 15_000, // poll every 15s while window is focused
+    // 15s normally; 2s while a manual refresh is in flight so the live
+    // per-source progress list (Round 9 S3-T1) actually looks live.
+    refetchInterval: fast ? 2_000 : 15_000,
   })
 }
 
@@ -546,6 +627,29 @@ export function useUploadResume() {
       qc.setQueryData(['resumes', profileId], data)
       qc.invalidateQueries({ queryKey: ['profiles'] })  // header active-resume line
       qc.invalidateQueries({ queryKey: ['jobs'] })
+    },
+  })
+}
+
+/** reference-inspired slice: import a LinkedIn "Connections.csv" export.
+ * Replaces the profile's whole connections list (a re-import is the
+ * expected way to refresh it, not an append) — mirrors the resume-upload
+ * multipart pattern above exactly. */
+export function useImportConnections() {
+  const qc = useQueryClient()
+  return useMutation<{ imported: number }, Error, { profileId: string; file: File }>({
+    mutationFn: async ({ profileId, file }) => {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch(`/api/profiles/${profileId}/connections/import`, { method: 'POST', body: form })
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText)
+        throw new Error(`Import failed (${res.status}): ${text}`)
+      }
+      return res.json() as Promise<{ imported: number }>
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['profiles'] })
     },
   })
 }

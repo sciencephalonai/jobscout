@@ -8,6 +8,9 @@ and a hybrid (BM25 + vector) query is assembled and executed.
 from __future__ import annotations
 
 import datetime as dt
+import enum
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from weaviate.classes.query import Filter, MetadataQuery
@@ -16,6 +19,19 @@ from jobscout.embed import embed_query
 from jobscout.models import GHOST_STALE_DAYS, Job, JobsResponse
 from jobscout.source_intelligence import CURATED_SOURCES, GOVERNMENT_SOURCES, PRIMARY_SOURCES
 from jobscout.store import COLLECTION_NAME, WeaviateStore, _props_to_job
+
+log = logging.getLogger(__name__)
+
+# Must match `QUERY_MAXIMUM_RESULTS` in docker-compose.yml — Weaviate's hard
+# server-side cap on any single query's result count. A single
+# fetch_objects()/hybrid() call above this raises a hard `WeaviateQueryError`
+# (confirmed by reproducing it directly), not a soft/tunable limit. Cursor-
+# based pagination (collection.iterator()/`after`) has no such cap but
+# Weaviate's own API forbids combining `after` with `filters` ("where cannot
+# be set with after and limit parameters", confirmed directly) — so it can't
+# replace this for a filtered query, only for an unfiltered full scan. See
+# its use in execute_search's no-query branch.
+_WEAVIATE_MAX_RESULTS = 100_000
 
 # ---------------------------------------------------------------------------
 # Date preset → timedelta mapping
@@ -54,6 +70,7 @@ def build_filters(
     remote: list[str] | None = None,
     visa: list[str] | None = None,
     source: list[str] | None = None,
+    company: list[str] | None = None,
     company_size: list[str] | None = None,
     exp: list[str] | None = None,
     employer_type: list[str] | None = None,
@@ -94,6 +111,12 @@ def build_filters(
         date_from:  Start of a custom date range (inclusive).
         date_to:    End of a custom date range (inclusive).
         source:     Adapter name (e.g. ``"adzuna"``).
+        company:    Employer display name, exact per job.company (e.g. ``"Citi"``) —
+                    the same values the ``company`` facet/dropdown surfaces. Powers
+                    "view only this company's jobs" from the Companies tab, but is a
+                    plain job filter so it composes with every other filter and is
+                    just as usable from For You / Discover / any other view that
+                    hits this same search path.
 
     Returns:
         A Weaviate ``Filter`` (possibly a compound AND) or ``None``.
@@ -127,6 +150,7 @@ def build_filters(
         ("remote_mode", remote),
         ("visa_sponsorship", visa),
         ("source", source),
+        ("company", company),
         ("company_size_bucket", company_size),
         ("employer_type", employer_type),
         ("security_clearance", security_clearance),
@@ -278,6 +302,32 @@ def build_filters(
 # Facet aggregation
 # ---------------------------------------------------------------------------
 
+_FACET_PROPS = (
+    "visa_sponsorship", "remote_mode", "source", "company_size_bucket",
+    "employer_type", "cap_exempt", "security_clearance", "category",
+)
+
+
+def _fetch_one_facet(
+    collection: Any, prop: str, filters: Any | None,
+) -> tuple[str, dict[str, int]]:
+    """One aggregate round-trip for a single facet property. Split out so
+    `_fetch_facets` can run all 8 concurrently (each is I/O-bound network
+    time, not CPU) instead of paying 8 sequential round-trips."""
+    try:
+        result = collection.aggregate.over_all(
+            filters=filters, group_by=prop, total_count=True,
+        )
+        return prop, {
+            str(group.grouped_by.value): group.total_count or 0
+            for group in (result.groups or [])
+            if group.grouped_by is not None
+        }
+    except Exception:
+        # Aggregation is best-effort; do not fail the whole request
+        return prop, {}
+
+
 def _fetch_facets(
     store: WeaviateStore,
     filters: Any | None,
@@ -289,30 +339,166 @@ def _fetch_facets(
 
     Weaviate's ``aggregate.over_all`` with ``group_by`` returns one bucket per
     distinct property value within the current filter set.
+
+    Round 10 UX-latency fix: this used to run its 8 aggregate calls
+    sequentially — one Weaviate round-trip per facet property, one after
+    another. That was the single dominant cost on every `/api/jobs`
+    request regardless of corpus size (confirmed via a codebase latency
+    audit): 8 network round-trips, paid on every filter click. Threaded
+    (I/O-bound, not CPU-bound — the GIL isn't the bottleneck here, network
+    latency is) so all 8 fire concurrently; wall-clock cost is now ~1 round
+    trip's worth instead of ~8.
     """
     collection = store._client.collections.get(COLLECTION_NAME)
-    facets: dict[str, dict[str, int]] = {}
+    with ThreadPoolExecutor(max_workers=len(_FACET_PROPS)) as pool:
+        results = pool.map(
+            lambda prop: _fetch_one_facet(collection, prop, filters), _FACET_PROPS,
+        )
+        return dict(results)
 
-    for prop in (
-        "visa_sponsorship", "remote_mode", "source", "company_size_bucket",
-        "employer_type", "cap_exempt", "security_clearance", "category",
-    ):
-        try:
-            result = collection.aggregate.over_all(
-                filters=filters,
-                group_by=prop,
-                total_count=True,
+
+# ---------------------------------------------------------------------------
+# Chunked no-query light-fetch (Option C — built, NOT yet wired into
+# execute_search; see the docstring below and _WEAVIATE_MAX_RESULTS above)
+# ---------------------------------------------------------------------------
+#
+# Not called from anywhere in this module yet. execute_search's no-query
+# branch still does the single fetch_objects(limit=_WEAVIATE_MAX_RESULTS)
+# call, unchanged, live, tested. This function is the long-term replacement
+# for that call once validated. Wiring it in is NOT the one-line swap an
+# earlier version of this comment claimed (caught in multi-lens review):
+# execute_search's no-query branch reads `light.objects` off a single
+# fetch_objects response (this returns a plain merged list instead),
+# doesn't have `retention_days` in scope (settings isn't imported in this
+# module at all yet), and drops the `total`-based limit sizing that branch
+# currently does. Real wiring is a small diff, not a one-liner — until then
+# both code paths exist; only the old one runs.
+#
+# Retention purges postings older than settings.retention_days (60), so the
+# WHOLE corpus always lives inside a fixed window — chunking by day keeps
+# each chunk's row count at roughly corpus_size / 60 regardless of how big
+# the corpus grows, so no single chunk approaches _WEAVIATE_MAX_RESULTS even
+# as the corpus scales past what a single fetch_objects call could ever
+# return. That's the property Option A (a bigger hardcoded cap) doesn't
+# have: A needs raising again at some future corpus size; this doesn't.
+#
+# Cost, MEASURED directly against the live corpus (~2,400 jobs), not just
+# reasoned about: a single fetch_objects(limit=100_000) took 0.715s; three
+# back-to-back _light_fetch_chunked runs took 0.356s/0.448s/0.335s — this
+# function was FASTER, not slower, contradicting an earlier (theoretical,
+# never-measured) claim here that more round-trips must mean added latency.
+# Weaviate runs on localhost via docker-compose, so per-round-trip network
+# cost is near-zero, and many small concurrent queries apparently beat one
+# large-limit scan in Weaviate's own query planner. This may not hold on a
+# remote/higher-latency Weaviate deployment — remeasure in that case rather
+# than trusting either number blindly.
+
+_CHUNK_FETCH_WORKERS = 16  # bounded so a huge date span can't open too many threads at once
+
+# Per-window `limit` — deliberately its OWN small constant, NOT
+# _WEAVIATE_MAX_RESULTS. Confirmed directly: Weaviate validates the
+# REQUESTED limit value against its server cap regardless of how many rows
+# would actually match — a one-day window that would only ever return ~a
+# few hundred rows still gets rejected if it *asks* for 100_000. Tying this
+# to the whole-corpus ceiling would silently reintroduce the exact bug this
+# function exists to avoid the moment that ceiling needs raising again.
+# 5_000/day is generous headroom over any realistic volume for a curated,
+# few-hundred-company personal job board — raise only if a single day's
+# postings genuinely approach it (unlikely at any scale this tool targets).
+_CHUNK_WINDOW_LIMIT = 5_000
+
+
+def _light_fetch_chunked(
+    collection: Any,
+    filters: Any | None,
+    retention_days: int,
+) -> list[Any]:
+    """Fetch every object matching *filters* across day-bounded windows,
+    run concurrently, merged into one list — the no-cap replacement for a
+    single ``fetch_objects(limit=_WEAVIATE_MAX_RESULTS)`` call.
+
+    Returns raw Weaviate objects (job_id/posted_date/salary_max properties
+    only — same light shape the caller already hydrates from), NOT yet
+    deduplicated across chunk boundaries (day windows are exclusive on one
+    side so a real object can only ever land in one window) and NOT sorted
+    (the caller already sorts the combined list, same as today).
+
+    A job with a null/missing ``posted_date`` can't be placed in any day
+    window — it gets its own separate no-date bucket query so it isn't
+    silently dropped.
+
+    Retention purging happens at ingest-end, not continuously (see
+    ``retention_days``'s own docstring in config.py), so a job whose
+    ``posted_date`` predates the retention window can genuinely still be
+    sitting in the index between ingest runs — confirmed directly against
+    the real corpus (326 such stragglers found in one check, not a rare
+    edge case). Those get their own catch-all "older than the oldest
+    window" bucket for the same reason the no-date bucket exists: silently
+    dropping real jobs is worse than one extra query.
+    """
+    now = dt.datetime.now(dt.UTC)
+    oldest = now - dt.timedelta(days=retention_days)
+    # Day boundaries as [start, end) pairs covering the retention window,
+    # oldest first. Flooring `oldest` down to midnight always adds one
+    # boundary day (verified directly, not time-of-day dependent), so
+    # retention_days=60 -> 61 windows; each currently averages
+    # corpus_size/61 rows, far under the cap even at 10x today's corpus.
+    windows: list[tuple[dt.datetime, dt.datetime]] = []
+    day_start = dt.datetime(oldest.year, oldest.month, oldest.day, tzinfo=dt.UTC)
+    end_of_today = dt.datetime(now.year, now.month, now.day, tzinfo=dt.UTC) + dt.timedelta(days=1)
+    while day_start < end_of_today:
+        windows.append((day_start, day_start + dt.timedelta(days=1)))
+        day_start += dt.timedelta(days=1)
+
+    class _Bucket(enum.Enum):
+        """Real sentinels instead of bare strings (multi-lens review,
+        updates/upgrades lens): a plain `str` union with a date-tuple lets
+        any typo'd string fall through to the `else` branch below and get
+        `window[0]`/`window[1]`-indexed as if it were a tuple — wrong,
+        non-crashing filter, silently wrong data. An enum member can never
+        satisfy the `isinstance(window, tuple)` check by accident, so a
+        mismatched case is a bug caught at the `else` branch's own indexing
+        error, not a silent wrong filter."""
+
+        NO_DATE = enum.auto()
+        STALE = enum.auto()
+
+    Window = tuple[dt.datetime, dt.datetime] | _Bucket
+
+    def _fetch_window(window: Window) -> list[Any]:
+        if window is _Bucket.NO_DATE:
+            date_clause = Filter.by_property("posted_date").is_none(True)
+        elif window is _Bucket.STALE:
+            date_clause = Filter.by_property("posted_date").less_than(day_start_for_windows)
+        else:
+            date_clause = (
+                Filter.by_property("posted_date").greater_or_equal(window[0])
+                & Filter.by_property("posted_date").less_than(window[1])
             )
-            facets[prop] = {
-                str(group.grouped_by.value): group.total_count or 0
-                for group in (result.groups or [])
-                if group.grouped_by is not None
-            }
+        combined_filter = date_clause if filters is None else (filters & date_clause)
+        try:
+            result = collection.query.fetch_objects(
+                filters=combined_filter,
+                limit=_CHUNK_WINDOW_LIMIT,
+                return_properties=["job_id", "posted_date", "salary_max"],
+            )
         except Exception:
-            # Aggregation is best-effort; do not fail the whole request
-            facets[prop] = {}
+            # Multi-lens review (bug-hunt + fixes-needed + QA lenses, all
+            # independently): matches _fetch_one_facet's best-effort
+            # pattern just above in this file — one window's transient
+            # failure (network blip, Weaviate timeout) must not crash all
+            # ~retention_days+3 concurrent calls and lose every OTHER
+            # window's real results. Logged loud (not silent) so a repeated
+            # failure is visible in practice, not just theoretically safe.
+            log.warning("chunked_fetch_window_failed window=%r", window, exc_info=True)
+            return []
+        return list(result.objects)
 
-    return facets
+    day_start_for_windows = windows[0][0]  # the oldest window's start, for the stale-bucket cutoff
+    tasks: list[Window] = [*windows, _Bucket.NO_DATE, _Bucket.STALE]
+    with ThreadPoolExecutor(max_workers=min(_CHUNK_FETCH_WORKERS, len(tasks))) as pool:
+        results = list(pool.map(_fetch_window, tasks))
+    return [obj for chunk in results for obj in chunk]
 
 
 # ---------------------------------------------------------------------------
@@ -328,6 +514,7 @@ def execute_search(
     page: int,
     page_size: int,
     include_facets: bool = True,
+    count_only: bool = False,
 ) -> JobsResponse:
     """Execute a Weaviate query and return a paginated :class:`~jobscout.models.JobsResponse`.
 
@@ -347,12 +534,32 @@ def execute_search(
         sort:       ``posted_desc | relevance | salary_desc``.
         page:       1-based page number.
         page_size:  Number of results per page.
+        count_only: Skip the hybrid/vector search and facets entirely — just
+            the ``total`` aggregate (filter-based, doesn't need ``q`` at all).
+            For a caller (``_count_matches``, "new since X" badges) that only
+            ever reads ``res.total``: without this, a non-empty ``q`` still
+            paid a real ``embed_query`` call every poll for a page of jobs
+            nothing used — a real, recurring embed-quota cost for a plain
+            count. ``jobs``/``facets`` come back empty regardless of ``q``.
 
     Returns:
         :class:`~jobscout.models.JobsResponse` with jobs, total, and facets.
     """
     collection = store._client.collections.get(COLLECTION_NAME)
     offset = (page - 1) * page_size
+
+    # `total` computed once up front (was computed a second time, redundantly,
+    # further down in the old code) and reused below to size the no-query
+    # light-fetch — see `_WEAVIATE_MAX_RESULTS`'s comment at that call site
+    # for the real cap this bumps into once the corpus passes 10k.
+    try:
+        count_result = collection.aggregate.over_all(filters=filters, total_count=True)
+        total = count_result.total_count or 0
+    except Exception:
+        total = 0
+
+    if count_only:
+        return JobsResponse(total=total, page=page, page_size=page_size, jobs=[], facets={})
 
     if q and q.strip():
         # Hybrid: BM25 + pre-computed vector. Weaviate hybrid paging is
@@ -375,10 +582,26 @@ def execute_search(
         # across limits (verified on 1.27.0 and 1.27.27). So for keyword-free
         # browsing we fetch ALL matching rows as light (job_id + sort-key)
         # records, sort + paginate in Python, then hydrate just the page.
-        # ~2-3k rows of 3 fields is cheap; revisit if the corpus nears 10k.
+        #
+        # _WEAVIATE_MAX_RESULTS is a HARD SERVER-SIDE CAP (Weaviate's default
+        # `QUERY_MAXIMUM_RESULTS`, not configured in docker-compose.yml so it's
+        # the 10_000 default) — confirmed by reproducing directly: requesting
+        # above it raises `WeaviateQueryError: ... query maximum results
+        # exceeded`, a hard 500, not a soft/tunable limit. So the correctness
+        # bug this comment used to describe (jobs past 10_000, when unfiltered,
+        # silently unreachable by pagination even though `total` reports the
+        # real count) is real and confirmed — corpus is 24k+ as of Round 10 —
+        # but fixing it needs either raising Weaviate's own
+        # QUERY_MAXIMUM_RESULTS env var (docker-compose.yml) + a container
+        # restart, or switching this fetch to Weaviate's cursor-based
+        # `collection.iterator()` (which has no such cap but doesn't accept
+        # `filters`, so it would need client-side filtering — a bigger
+        # change). Neither is safe to do silently from here; clamp to the
+        # confirmed-working cap for now rather than 500 on every unfiltered
+        # request past it.
         light = collection.query.fetch_objects(
             filters=filters,
-            limit=10_000,
+            limit=min(total, _WEAVIATE_MAX_RESULTS) if total else _WEAVIATE_MAX_RESULTS,
             return_properties=["job_id", "posted_date", "salary_max"],
         )
         _far_past = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
@@ -411,16 +634,12 @@ def execute_search(
         job_id = props.get("job_id", "")
         jobs.append(_props_to_job(props, job_id=job_id))
 
-    # Total count — use a simple aggregate (Weaviate has no built-in total
-    # with pagination, so we run a cheap count-only query).
-    try:
-        count_result = collection.aggregate.over_all(
-            filters=filters,
-            total_count=True,
-        )
-        total = count_result.total_count or 0
-    except Exception:
-        total = len(jobs)  # fallback: at least the current page count
+    # `total` already computed up front (reused to size the no-query
+    # light-fetch above) — no second aggregate call needed here. If that
+    # earlier aggregate itself failed (total left at 0), fall back to at
+    # least the current page's count rather than reporting a false zero.
+    if total == 0 and jobs:
+        total = len(jobs)
 
     # 8 aggregate round-trips — skip for intermediate/candidate fetches (the
     # recommendation pipeline pulls candidate windows where facets are unused).

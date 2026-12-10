@@ -7,7 +7,7 @@ against a user profile with a deterministic verdict engine. FastAPI backend + Re
 ## Project direction (read these to understand the plan)
 - **Product spec / vision:** [`JobScout_SPEC.md`](JobScout_SPEC.md)
 - **Living roadmap + status:** [`docs/ROADMAP-CURRENT.md`](docs/ROADMAP-CURRENT.md)
-- **Architecture:** [`docs/architecture.md`](docs/architecture.md) · **API:** [`docs/api.md`](docs/api.md)
+- **Architecture:** [`docs/architecture.md`](docs/architecture.md) · **API:** endpoint table in [`docs/api.md`](docs/api.md), live Swagger at `/docs`; cross-cutting notes in [`docs/api-notes.md`](docs/api-notes.md)
 - **Data model + multi-tenancy:** [`docs/data-and-storage.md`](docs/data-and-storage.md),
   [`docs/multi-tenancy.md`](docs/multi-tenancy.md)
 - **Before hosting for real users:** [`docs/pre-deployment-checklist.md`](docs/pre-deployment-checklist.md)

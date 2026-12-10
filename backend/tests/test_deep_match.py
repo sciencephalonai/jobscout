@@ -157,3 +157,47 @@ def test_prompt_renders_profile_avoid_lists(monkeypatch):
     assert "Shopify" not in text
     assert "BI / reporting / dashboards" not in text
     assert "trade lifecycle" not in text
+
+
+# ── Narrative audit (reference-inspired, additive, not yet called) ───────────
+
+def test_check_narrative_flags_strong_claim_on_skip_verdict() -> None:
+    result = {"verdict": "skip", "score": 20, "summary": "This is a great fit for the candidate."}
+    issues = deep_match.check_deep_match_narrative(result)
+    assert any("strong fit" in i for i in issues)
+
+
+def test_check_narrative_allows_negated_strong_claim() -> None:
+    """'Not a great fit' on a skip verdict is CONSISTENT, not contradictory —
+    the negation must be recognized, not just a keyword hit."""
+    result = {"verdict": "skip", "score": 15, "summary": "This is not a great fit for the candidate."}
+    assert deep_match.check_deep_match_narrative(result) == []
+
+
+def test_check_narrative_allows_strong_claim_on_apply_verdict() -> None:
+    result = {"verdict": "apply", "score": 90, "summary": "This is a great fit for the candidate."}
+    assert deep_match.check_deep_match_narrative(result) == []
+
+
+def test_check_narrative_flags_percent_mismatch() -> None:
+    result = {"verdict": "apply", "score": 85, "summary": "About a 60% match on paper, but strong overall."}
+    issues = deep_match.check_deep_match_narrative(result)
+    assert any("60%" in i and "85" in i for i in issues)
+
+
+def test_check_narrative_flags_protected_trait_mention() -> None:
+    result = {"verdict": "borderline", "score": 55, "summary": "A solid candidate at 45 years old with relevant background."}
+    issues = deep_match.check_deep_match_narrative(result)
+    assert any("protected trait" in i for i in issues)
+
+
+def test_check_narrative_clean_summary_has_no_issues() -> None:
+    result = {
+        "verdict": "apply", "score": 82,
+        "summary": "Strong skills overlap in Python and SQL, with a minor gap in cloud experience.",
+    }
+    assert deep_match.check_deep_match_narrative(result) == []
+
+
+def test_check_narrative_empty_summary_has_no_issues() -> None:
+    assert deep_match.check_deep_match_narrative({"verdict": "apply", "score": 80, "summary": ""}) == []

@@ -70,7 +70,8 @@ def test_refresh_adapter_covers_workday_and_workable():
     # "Get companies" can now build these adapters for cap-exempt refresh.
     for ats in (
         "greenhouse", "lever", "ashby", "workable", "workday", "recruitee",
-        "smartrecruiters",
+        "smartrecruiters", "breezy", "teamtailor", "personio", "trakstar_hire",
+        "polymer",
     ):
         assert ats in _REFRESH_ADAPTER
 
@@ -125,5 +126,25 @@ def test_configured_registry_includes_for_profit_sources_and_direct_targets():
         marquette = r.get_company("none", "marquette-university")
         assert marquette is not None and marquette.direct_apply_only is True
         assert marquette.enabled is False
+    finally:
+        r.close()
+
+
+def test_bulk_upsert_spans_chunks_and_last_write_wins():
+    """upsert_companies writes >1 chunk and keeps the LAST entry for a repeated key,
+    matching what sequential per-row upserts would have produced."""
+    r = DuckDBRelationalStore(":memory:")
+    try:
+        rows = [Company(ats="greenhouse", slug=f"co{i}", name=f"Co {i}") for i in range(2500)]
+        rows.append(Company(ats="greenhouse", slug="co7", name="Renamed Seven"))
+        assert r.upsert_companies(rows) == 2500
+        assert len(r.list_companies(ats="greenhouse")) == 2500
+        seven = r.get_company("greenhouse", "co7")
+        assert seven is not None and seven.name == "Renamed Seven"
+        # A second pass updates in place rather than duplicating.
+        r.upsert_companies([Company(ats="greenhouse", slug="co0", name="Zero v2")])
+        zero = r.get_company("greenhouse", "co0")
+        assert zero is not None and zero.name == "Zero v2"
+        assert len(r.list_companies(ats="greenhouse")) == 2500
     finally:
         r.close()

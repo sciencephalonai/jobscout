@@ -5,12 +5,12 @@
   `docs/auth-and-hosting.md`. Realization note: `PostgresRelationalStore` swaps only the connection
   (a psycopg-pool adapter mimicking DuckDB's `execute().fetchall()`), reusing every method body — a
   lower-risk form of the "shared base class" in §5 that keeps the 613-test DuckDB suite as the guard.
-- **Reference:** `~/Dropbox/leelaa` (Auth0 = identity, Supabase = data), esp.
-  `backend/leelaa/auth/auth0_verifier.py`, `backend/leelaa/db/client.py`.
+- **Reference:** a private prior Auth0 + Supabase project (Auth0 = identity, Supabase = data), esp.
+  its Auth0 token verifier and its database client.
 
 ## 1. Goal
 
-Turn JobScout from a single local user into a hosted, multi-user app, mirroring Leelaa's split:
+Turn JobScout from a single local user into a hosted, multi-user app, mirroring that reference's split:
 **Auth0** for authentication and **Supabase** for the database (Postgres) and file storage. Weaviate
 stays the vector DB. This intentionally supersedes the earlier "local-only, don't deploy yet" note.
 
@@ -22,7 +22,7 @@ stays the vector DB. This intentionally supersedes the earlier "local-only, don'
 | DB access | **Direct Postgres SQL via psycopg3** implementing the existing `RelationalStore` Protocol — NOT supabase-py/PostgREST. The repo's SQL is already kept Postgres-portable. |
 | DuckDB | **Fallback / test-and-dev double.** Postgres is the real backend whenever `DATABASE_URL`/`SUPABASE_DB_URL` is set; DuckDB is used otherwise (local dev + the in-memory test suite). Not deleted. |
 | RLS | **No RLS.** Backend connects service-side; tenancy stays app-level via `owned_profile` (already leak-proof, 404-not-403). |
-| Auth provider | **Auth0** (not Supabase Auth), matching Leelaa. |
+| Auth provider | **Auth0** (not Supabase Auth), matching the reference. |
 | Frontend | JobScout is **Vite + React** (not Next.js) → `@auth0/auth0-react` SPA SDK, not Next.js middleware. |
 | Config gating | Every integration is env-gated: absent config = today's zero-auth local behavior. |
 | Weaviate | Unchanged (vector DB). |
@@ -36,7 +36,7 @@ stays the vector DB. This intentionally supersedes the earlier "local-only, don'
 ## 4. Subsystem: Auth0 identity
 
 ### 4.1 Backend
-- New `backend/jobscout/auth/auth0.py` (ported from Leelaa's verifier, using **PyJWT**'s
+- New `backend/jobscout/auth/auth0.py` (ported from the reference's verifier, using **PyJWT**'s
   `PyJWKClient` for cached JWKS): verify a `Bearer` RS256/ES256 access token
   (issuer `https://{domain}/`, audience `AUTH0_AUDIENCE`). Raises 401 on invalid/expired.
 - `api/deps.py::current_user_id(request)` — the ONE seam — becomes:
@@ -120,7 +120,7 @@ project + `.env` steps to finish the live wiring. Owner runs git (assistant neve
 - Supabase RLS policies (app-level tenancy is already leak-proof).
 - Supabase Auth / social-login management UI beyond Auth0 Universal Login.
 - Moving Weaviate off its current deployment.
-- Child-mode / PIN sessions (Leelaa-specific; not applicable).
+- Child-mode / PIN sessions (reference-specific; not applicable).
 - Org/team multi-tenancy beyond per-user ownership.
 
 ## 12. Risks

@@ -359,3 +359,97 @@ def test_profile_fits_unknown_job_404(client):  # noqa: ANN001
 
 def test_profile_fits_empty_without_profiles(client):  # noqa: ANN001
     assert client.get("/api/jobs/j1/profile-fits").json()["fits"] == []
+
+
+def test_get_tailored_returns_the_one_record_or_none(client):  # noqa: ANN001
+    """reference-inspired slice: get_tailored is the lookup the tailor endpoint
+    uses to skip re-calling the tailoring LLM when a build for the current
+    fingerprint already exists."""
+    from jobscout.deep_match import deep_match_fingerprint
+    from jobscout.models import TailoredResumeRecord, UserProfile
+
+    store = client.app.state.relational_store
+    job = client.app.state.weaviate_store.get_by_id("j1")
+    profile = UserProfile(label="p", resume_text="Resume text. " * 20)
+    store.upsert_profile(profile)
+
+    assert store.get_tailored(profile.id, "j1") is None  # nothing built yet
+
+    store.upsert_tailored(TailoredResumeRecord(
+        profile_id=profile.id, job_id="j1", company="Acme", title="DE",
+        filename="Owner_Acme_DE_Resume.docx",
+        fingerprint=deep_match_fingerprint(job, profile),
+    ))
+    got = store.get_tailored(profile.id, "j1")
+    assert got is not None
+    assert got.filename == "Owner_Acme_DE_Resume.docx"
+    assert store.get_tailored(profile.id, "some-other-job") is None
+
+
+def test_import_connections_from_linkedin_csv(client):  # noqa: ANN001
+    """reference-inspired slice: LinkedIn's real export has preamble "Notes:"
+    lines before the actual header row -- confirms those are skipped, PII
+    columns (URL, Email Address) are read but discarded, and company blanks
+    are dropped rather than stored as an empty-company connection."""
+    pid = client.post("/api/profiles", json={"label": "p"}).json()["id"]
+    csv_text = (
+        "Notes:\n"
+        '"When exporting your connection data, you may notice that not all columns..."\n'
+        "\n"
+        "First Name,Last Name,URL,Email Address,Company,Position,Connected On\n"
+        "Jane,Doe,https://linkedin.com/in/janedoe,jane@example.com,Acme Corp,Engineer,01 Jan 2024\n"
+        "John,Smith,https://linkedin.com/in/johnsmith,john@example.com,Beta Inc,Manager,02 Feb 2024\n"
+        "No,Company,https://linkedin.com/in/nocompany,,,\n"
+    )
+    r = client.post(
+        f"/api/profiles/{pid}/connections/import",
+        files={"file": ("Connections.csv", csv_text.encode("utf-8-sig"), "text/csv")},
+    )
+    assert r.status_code == 200
+    assert r.json()["imported"] == 2  # the no-company row is dropped
+
+    profile = client.get(f"/api/profiles/{pid}").json()
+    names = {c["name"] for c in profile["connections"]}
+    assert names == {"Jane Doe", "John Smith"}
+    # PII columns were never stored
+    for c in profile["connections"]:
+        assert "url" not in c
+        assert "email" not in c.get("name", "").lower()
+
+
+def test_import_connections_rejects_file_without_header(client):  # noqa: ANN001
+    pid = client.post("/api/profiles", json={"label": "p"}).json()["id"]
+    r = client.post(
+        f"/api/profiles/{pid}/connections/import",
+        files={"file": ("not-connections.csv", b"just,some,random,csv\n1,2,3,4\n", "text/csv")},
+    )
+    assert r.status_code == 422
+
+
+def test_import_connections_replaces_not_appends(client):  # noqa: ANN001
+    pid = client.post("/api/profiles", json={"label": "p"}).json()["id"]
+    csv1 = "First Name,Last Name,Company\nJane,Doe,Acme\n"
+    csv2 = "First Name,Last Name,Company\nJohn,Smith,Beta\n"
+    client.post(f"/api/profiles/{pid}/connections/import",
+                files={"file": ("c.csv", csv1.encode(), "text/csv")})
+    client.post(f"/api/profiles/{pid}/connections/import",
+                files={"file": ("c.csv", csv2.encode(), "text/csv")})
+    profile = client.get(f"/api/profiles/{pid}").json()
+    assert [c["name"] for c in profile["connections"]] == ["John Smith"]
+
+
+def test_connections_at_company_matches_loosely() -> None:
+    """Same normalization idea as scripts/sync_h1b_sponsors.py: 'Acme Corp'
+    in the CSV should match a job's company field 'Acme' (legal-suffix
+    stripped on both sides), and never match an unrelated company."""
+    from jobscout.models import Connection, UserProfile
+    from jobscout.verdict import connections_at_company
+
+    profile = UserProfile(label="p", connections=[
+        Connection(name="Jane Doe", company="Acme Corp"),
+        Connection(name="John Smith", company="Beta Inc"),
+    ])
+    at_acme = connections_at_company(profile, "Acme")
+    assert [c.name for c in at_acme] == ["Jane Doe"]
+    assert connections_at_company(profile, "Gamma LLC") == []
+    assert connections_at_company(profile, None) == []

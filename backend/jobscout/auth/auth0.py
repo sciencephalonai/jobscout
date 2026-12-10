@@ -5,7 +5,7 @@ RS256 JWTs signed by the Auth0 tenant. We verify them against the tenant's JWKS
 (cached by PyJWT's ``PyJWKClient``), checking issuer + audience, then the deps
 layer resolves/auto-provisions the matching ``users`` row by ``sub``→``email``.
 
-Mirrors the Leelaa backend's ``auth0_verifier`` pattern, adapted to PyJWT. All of
+Follows the usual Auth0 SPA-verifier pattern, using PyJWT. All of
 this is inert until ``settings.auth0_domain`` is set — see ``api/deps.py``.
 """
 

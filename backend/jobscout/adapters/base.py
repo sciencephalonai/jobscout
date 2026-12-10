@@ -9,11 +9,13 @@ backoff on 429/503, and domain blocklist checking.
 from __future__ import annotations
 
 import logging
+import random
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -38,10 +40,59 @@ def keyword_title_match(title: str, keywords: list[str]) -> bool:
     return any(k in t for k in kws)
 
 
+def paginate_by_query(
+    queries: Iterable[str | None],
+    fetch_one: Callable[[str | None, int], Iterator[tuple[dict[str, Any], object]]],
+    results_wanted: int,
+) -> Iterator[dict[str, Any]]:
+    """Run ``fetch_one`` once per query term, dedup the yielded items, and stop
+    at ``results_wanted`` total across all terms.
+
+    The keyword-search aggregators (Adzuna, Jobicy, Remotive) all query one
+    term at a time server-side — a joined multi-term phrase returns almost
+    nothing — then merge + dedup the per-term results client-side. That outer
+    loop was copy-pasted three times (down to variable names). This is it,
+    once.
+
+    ``fetch_one(term, remaining)`` yields ``(item, dedup_key)`` pairs; a
+    ``None`` / falsy key is never deduped (kept as-is). ``item`` is what gets
+    yielded onward.
+    """
+    seen: set[str] = set()
+    yielded = 0
+    for term in queries:
+        if yielded >= results_wanted:
+            break
+        for item, dedup_key in fetch_one(term, results_wanted - yielded):
+            key = str(dedup_key) if dedup_key else ""
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            yield item
+            yielded += 1
+            if yielded >= results_wanted:
+                break
+
+
 USER_AGENT = "JobScoutBot/1.0 (+https://example.com/about-jobscout)"
 DEFAULT_DELAY = 3.0          # seconds between requests to the same domain
 ROBOTS_TTL = 86_400.0        # re-fetch robots.txt after 24 hours
 BACKOFF = [2, 8, 32]         # seconds to sleep before each retry attempt
+# Full jitter (0..backoff_secs) added on top of the fixed schedule above — the
+# standard fix for a "retry storm": several threads that all 429'd on the same
+# domain in the same instant would otherwise all sleep the exact same 2s/8s/32s
+# and all retry in the same instant again. Randomizing within the window
+# spreads them out instead.
+BACKOFF_JITTER = True
+
+
+def _workday_pacing_domain(domain: str) -> str:
+    """Collapse ``*.myworkdayjobs.com`` hosts onto one shared rate-limit key."""
+    d = (domain or "").lower()
+    if d == "myworkdayjobs.com" or d.endswith(".myworkdayjobs.com"):
+        return "myworkdayjobs.com"
+    return domain
 
 
 class DomainBlockedError(Exception):
@@ -58,7 +109,40 @@ class CompliantHttpClient:
     - Fixed User-Agent, no cookies, no auth headers
     """
 
-    def __init__(self, blocklist_path: str | Path = "blocklist.yaml") -> None:
+    # Per-domain pacing is process-wide (class-level), not per-instance. Several
+    # ingestion paths create many CompliantHttpClient instances concurrently —
+    # one per parallel Workday tenant worker, one per parallel LLM-enrichment
+    # worker (settings.enrich_workers) — all of which may target the SAME
+    # domain (a single tenant's job-detail endpoint). An instance-scoped
+    # "_last_request" dict left each of those 8 threads independently pacing
+    # itself to 3 s, unaware of the other 7, so up to 8 requests could land in
+    # any 3 s window → the real cause of the Workday 429 storms this session
+    # kept seeing. Sharing this state across every instance in the process is
+    # what actually enforces "N seconds between requests to this domain."
+    _shared_lock = threading.Lock()
+    _shared_last_request: dict[str, float] = {}
+    # domain → consecutive 429/503 count since the last success. Two in a row
+    # means the per-request exponential backoff already wasn't enough — the
+    # server is telling every caller to slow down, not just this one request —
+    # so a cooldown extends *all* callers' pacing for that domain, not just
+    # this retry loop's.
+    _shared_429_streak: dict[str, int] = {}
+    _shared_cooldown_until: dict[str, float] = {}
+    _COOLDOWN_AFTER_STREAK = 2
+    _COOLDOWN_SECONDS = 60.0
+
+    def __init__(
+        self,
+        blocklist_path: str | Path = "blocklist.yaml",
+        *,
+        api_delay: float | None = None,
+        min_crawl_delay: float = 0.0,
+        workday_delay: float | None = None,
+    ) -> None:
+        """Optional per-instance pacing overrides for scripts (adapters use defaults)."""
+        self._api_delay = float(api_delay) if api_delay is not None else DEFAULT_DELAY
+        self._min_crawl_delay = max(0.0, float(min_crawl_delay))
+        self._workday_delay = float(workday_delay) if workday_delay is not None else None
         self._session = httpx.Client(
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
@@ -66,8 +150,6 @@ class CompliantHttpClient:
         )
         # domain → (Protego instance, fetch_timestamp)
         self._robots_cache: dict[str, tuple[protego.Protego, float]] = {}
-        # domain → last successful request timestamp
-        self._last_request: dict[str, float] = {}
         self._blocked_domains: set[str] = set()
         self._load_blocklist(blocklist_path)
 
@@ -172,13 +254,60 @@ class CompliantHttpClient:
 
     def _rate_limit(self, domain: str, delay: float) -> None:
         """Sleep if needed so that at least *delay* seconds have elapsed since
-        the last request to *domain*."""
-        last = self._last_request.get(domain, 0.0)
-        elapsed = time.monotonic() - last
-        if elapsed < delay:
-            sleep_for = delay - elapsed
+        the last request to *domain* — across every CompliantHttpClient
+        instance in the process, plus any active cooldown for that domain."""
+        with self._shared_lock:
+            cooldown_until = self._shared_cooldown_until.get(domain, 0.0)
+            last = self._shared_last_request.get(domain, 0.0)
+            now = time.monotonic()
+            elapsed = now - last
+            # Two independent floors: normal per-domain pacing (delay since the
+            # last request) and, separately, the absolute cooldown deadline —
+            # NOT `cooldown_until - now + delay`, which wrongly re-subtracts
+            # `elapsed` from a value already expressed relative to `now`. That
+            # bug shortened the wait by (elapsed - delay) once elapsed grew past
+            # delay (e.g. a worker asleep through its own backoff for longer
+            # than `delay`) — precisely the case a cooldown exists to cover,
+            # since it could compute a negative/zero remaining wait despite a
+            # cooldown still active for tens of seconds.
+            sleep_for = max(0.0, delay - elapsed, cooldown_until - now)
+            # Reserve the slot now (not after sleeping) so a second thread that
+            # checks while this one sleeps still sees the correct next-allowed time.
+            self._shared_last_request[domain] = now + sleep_for
+        if sleep_for:
             log.debug("Rate-limiting %s: sleeping %.2f s", domain, sleep_for)
             time.sleep(sleep_for)
+
+    def _cooldown_remaining(self, domain: str) -> float:
+        """Seconds left on *domain*'s shared cooldown, or 0.0 if none is active.
+
+        Used by the retry loop in ``_send`` — that loop's own backoff sleep
+        (2 s -> 8 s -> 32 s) runs per-attempt and, without this check, ignores
+        a cooldown a DIFFERENT thread's failure just triggered mid-retry: a
+        thread already backing off from its own 429 would otherwise retry on
+        schedule regardless, one more request landing during the exact burst
+        the cooldown exists to suppress.
+        """
+        with self._shared_lock:
+            return max(0.0, self._shared_cooldown_until.get(domain, 0.0) - time.monotonic())
+
+    def _note_response(self, domain: str, status_code: int) -> None:
+        """Track consecutive 429/503s per domain; escalate to a shared cooldown
+        after ``_COOLDOWN_AFTER_STREAK`` in a row so every caller — not just
+        this retry loop — paces down. A non-429/503 response resets the streak."""
+        with self._shared_lock:
+            if status_code in (429, 503):
+                streak = self._shared_429_streak.get(domain, 0) + 1
+                self._shared_429_streak[domain] = streak
+                if streak >= self._COOLDOWN_AFTER_STREAK:
+                    until = time.monotonic() + self._COOLDOWN_SECONDS
+                    self._shared_cooldown_until[domain] = until
+                    log.warning(
+                        "Domain %s hit %d consecutive 429/503s — cooling down all "
+                        "callers for %.0f s", domain, streak, self._COOLDOWN_SECONDS,
+                    )
+            else:
+                self._shared_429_streak[domain] = 0
 
     def _crawl_delay(self, domain: str) -> float:
         """Return the Crawl-delay for our user-agent, falling back to DEFAULT_DELAY."""
@@ -264,27 +393,44 @@ class CompliantHttpClient:
         """
         parsed = urlparse(url)
         domain = parsed.netloc or parsed.path  # fallback for unusual URLs
+        # Workday tenants share one pacing bucket so wdN hosts cannot stampede.
+        pacing_domain = _workday_pacing_domain(domain)
 
         # Steps 2 & 3: compliance checks
         self._check_allowed(url, api_source=api_source)
 
         # Step 4: rate limit — use crawl-delay from robots.txt for crawled
         # sources; API sources use the default delay (no robots.txt fetch).
-        delay = DEFAULT_DELAY if api_source else self._crawl_delay(domain)
-        self._rate_limit(domain, delay)
+        if api_source:
+            delay = self._api_delay
+            if self._workday_delay is not None and pacing_domain == "myworkdayjobs.com":
+                delay = max(delay, self._workday_delay)
+        else:
+            delay = self._crawl_delay(domain)
+            if self._min_crawl_delay:
+                delay = max(delay, self._min_crawl_delay)
+        self._rate_limit(pacing_domain, delay)
 
         # Step 5: request with backoff
         last_exc: Exception | None = None
         for attempt, backoff_secs in enumerate([0, *BACKOFF]):
             if backoff_secs:
+                # Full jitter (random point in [0, backoff_secs]) so several
+                # threads that 429'd on the same domain in the same instant
+                # don't all retry in the same instant again. A cooldown
+                # another thread just triggered for this domain (see
+                # _cooldown_remaining's docstring) always wins over both —
+                # jitter narrows the wait, cooldown never does.
+                jittered = random.uniform(0, backoff_secs) if BACKOFF_JITTER else backoff_secs
+                sleep_secs = max(jittered, self._cooldown_remaining(pacing_domain))
                 log.warning(
-                    "Backing off %s s before retry %d/%d for %s",
-                    backoff_secs,
+                    "Backing off %.2f s before retry %d/%d for %s",
+                    sleep_secs,
                     attempt,
                     len(BACKOFF),
                     url,
                 )
-                time.sleep(backoff_secs)
+                time.sleep(sleep_secs)
 
             try:
                 resp = self._session.request(
@@ -293,12 +439,19 @@ class CompliantHttpClient:
             except httpx.RequestError as exc:
                 last_exc = exc
                 log.warning("Request error for %s: %s", url, exc)
+                # A domain failing via timeouts/connection errors (overloaded
+                # enough to not even respond) is the same "back everyone off"
+                # signal as a 429/503 — without this, only actual 429/503
+                # responses fed the shared streak/cooldown, so a domain dying
+                # by timeout instead of by 429 never triggered a cooldown and
+                # every thread kept hammering it on the normal per-attempt
+                # schedule. 503 is the closest existing streak/cooldown code.
+                self._note_response(pacing_domain, 503)
                 if attempt < len(BACKOFF):
                     continue
                 raise
 
-            # Record the time of this attempt regardless of status
-            self._last_request[domain] = time.monotonic()
+            self._note_response(pacing_domain, resp.status_code)
 
             if resp.status_code in (429, 503):
                 last_exc = httpx.HTTPStatusError(

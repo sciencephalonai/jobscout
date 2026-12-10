@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_model: str = "z-ai/glm-5.2"
     google_api_key: str = ""
+    # gemini-embedding-001 → 3072-dim output. The width is pinned separately as
+    # embed.EMBED_DIM and enforced on every write (the Weaviate index is
+    # dimension-locked); changing this model to one of a different width means a
+    # deliberate reindex, not just an env override.
     embed_model: str = "gemini-embedding-001"
     weaviate_url: str = "http://localhost:8080"
     # Vector-store write target: "both" (local always + cloud best-effort mirror),
@@ -45,11 +49,37 @@ class Settings(BaseSettings):
     # paid tier / local embeddings remove the ceiling.
     scheduler_enabled: bool = False
     scheduler_hour: int = 6   # local hour to run the daily refresh when enabled
-    # Max embeddings spent per watchlist-refresh run. Keeps headroom under the
-    # Gemini free tier (1,000 embeds/day) so a single big board can't exhaust it.
-    embed_daily_budget: int = 500
+    # Max embeddings spent per watchlist-refresh run. Round 9: was 500 — HALF
+    # the real Gemini free-tier ceiling (1,000/day) — chosen as a round number,
+    # not derived from anything that actually needed that much headroom.
+    # Raised to 900: still leaves a 10% buffer under the hard external limit
+    # (protects the LAST batch of a run from an off-by-a-few 429 if usage
+    # estimates ever drift) without leaving free quota unused. The per-adapter
+    # protections that scale off this value (e.g. `raw_cap = max(budget*4, 200)`
+    # in ingestion_service.py) scale proportionally — nothing else to adjust.
+    # If two manual "Get latest jobs" runs land in the same day, the SECOND can
+    # still hit the real API's 429 — already handled cleanly (EmbeddingQuotaError
+    # stops that run, doesn't crash).
+    embed_daily_budget: int = 900
     # Parallel source-fetch workers for ingestion (1 = sequential legacy behavior).
     ingest_fetch_workers: int = 6
+    # Parallel LLM enrichment workers per ingestion run. Enrichment (one
+    # chat-completion call per new job) was the dominant per-job latency in the
+    # ingest pipeline — sequential enrichment of e.g. 200 new jobs at ~1s/call
+    # is 200s+ before any of them are visible, dwarfing the (already
+    # parallelized) fetch phase and the (already batched) embed phase.
+    enrich_workers: int = 8
+    # Round 10: confirmed directly that concurrent user-facing reads queue up
+    # behind ingestion's Weaviate write traffic during an active refresh (5
+    # concurrent /api/jobs calls all finished in lockstep at ~6.8s during a
+    # refresh, vs instant for a Weaviate-free endpoint at the same time) —
+    # the single shared Weaviate instance gets saturated by back-to-back
+    # writes with no gaps. Writes are already sequential (no thread pool to
+    # throttle there), so the lever is pacing: a small sleep between each
+    # upsert leaves Weaviate room to interleave a concurrent read instead of
+    # processing the whole write burst uninterrupted. 0 disables (legacy,
+    # fastest-possible ingestion, worst read responsiveness during a run).
+    ingest_write_pace_seconds: float = 0.05
     # First-run seed: when the index is empty and an embedding key is present, run
     # ONE bounded background ingest over the fastest keyless sources so a fresh
     # deployment isn't empty. Runs once (a persisted marker prevents repeats).
@@ -129,7 +159,7 @@ class Settings(BaseSettings):
     require_auth: bool = False                # 401 without a valid session (gate only)
     # ── Identity (Auth0) + hosting (Supabase) ────────────────────────────────────
     # All blank = today's single local user, zero external services. Mirrors the
-    # Leelaa setup (Auth0 for identity, Supabase for Postgres + Storage). See
+    # usual split (Auth0 for identity, Supabase for Postgres + Storage). See
     # docs/auth-and-hosting.md. Setting AUTH0_DOMAIN wires real login at the
     # api/deps.current_user_id seam; verify tokens against this tenant's JWKS.
     auth0_domain: str = ""                     # e.g. dev-xyz.us.auth0.com

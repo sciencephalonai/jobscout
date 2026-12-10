@@ -39,20 +39,23 @@ EXPECTED_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/saved-searches"),
     ("POST", "/api/saved-searches/{search_id}/seen"),
     ("DELETE", "/api/saved-searches/{search_id}"),
+    # Operator console, mounted via include_router (api/admin.py).
+    ("GET", "/api/admin/users"),
+    ("PATCH", "/api/admin/users/{user_id}"),
+    ("GET", "/api/admin/users/{user_id}/usage"),
+    ("GET", "/api/admin/metrics"),
 }
 
 
 def _actual_routes() -> set[tuple[str, str]]:
-    out: set[tuple[str, str]] = set()
-    for r in app.routes:
-        methods = getattr(r, "methods", None)
-        path = getattr(r, "path", "")
-        if not methods or not path.startswith("/api"):
-            continue
-        for m in methods:
-            if m not in ("HEAD", "OPTIONS"):
-                out.add((m, path))
-    return out
+    # The OpenAPI schema, not app.routes: newer FastAPI keeps an included router
+    # (e.g. /api/admin) as one path-less entry in app.routes.
+    return {
+        (method.upper(), path)
+        for path, ops in app.openapi()["paths"].items()
+        if path.startswith("/api")
+        for method in ops
+    }
 
 
 def test_all_baseline_routes_still_mounted():
@@ -67,3 +70,39 @@ def test_route_ordering_by_state_before_path_param():
     paths = [getattr(r, "path", "") for r in app.routes]
     assert "/api/jobs/by-state" in paths and "/api/jobs/{job_id}" in paths
     assert paths.index("/api/jobs/by-state") < paths.index("/api/jobs/{job_id}")
+
+# --- Round 6 Sprint D: API-docs drift guard (scripts/check_api_docs.py) ---
+
+def _load_check_api_docs():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "check_api_docs.py"
+    spec = importlib.util.spec_from_file_location("check_api_docs", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_check_api_docs_passes_on_shipped_docs():
+    """docs/api.md + docs/api-notes.md only reference live /api paths."""
+    assert _load_check_api_docs().main() == 0
+
+
+def test_check_api_docs_flags_a_stale_path(tmp_path, monkeypatch):
+    """A reference to a non-existent /api path must fail the check."""
+    mod = _load_check_api_docs()
+    fake = tmp_path / "notes.md"
+    fake.write_text("See `/api/jobs` and `/api/totally/made/up` for details.\n")
+    monkeypatch.setattr(mod, "DOCS", [fake])
+    assert mod.main() == 1
+
+
+def test_check_api_docs_accepts_included_router_paths(tmp_path, monkeypatch):
+    """Newer FastAPI wraps include_router() routers as one path-less entry in
+    app.routes; a doc naming a router-mounted route (/api/admin/*) must pass."""
+    mod = _load_check_api_docs()
+    fake = tmp_path / "notes.md"
+    fake.write_text("See `/api/admin/users` and `/api/admin/users/{user_id}/usage`.\n")
+    monkeypatch.setattr(mod, "DOCS", [fake])
+    assert mod.main() == 0

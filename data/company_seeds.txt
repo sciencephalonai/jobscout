@@ -502,3 +502,615 @@ osano
 ketch
 didomi
 secureprivacy
+# appended by extract_ats_from_urls.py on 2026-12-06
+23 Technologies
+4Degrees
+500Tech
+8th Light
+Abstract
+Acko
+Acumen
+Adaface
+AdCellerant
+Adeva
+AdEx Network
+Admiral
+Adnymics
+Adthena
+Adyen
+Affinipay
+Agency Enterprise Studio
+Ageno
+AgileMD
+AImotive
+Airbase
+all about apps GmbH
+Alluxi
+AMAGI
+Anderson Merchandisers
+Angaza
+Anyfin
+Aparkado
+Apollo Agriculture
+Articulate
+Ascension phenom
+ASI Data Science
+ASOS
+Ataccama
+Atlan
+Auto1
+Automattic
+AutoScout24
+Avarteq GmbH
+Axelerant
+Axiacore
+Babylon Health iOS Team
+BAE Systems Digital Intelligence
+Barracuda View Team
+Basecamp
+BCW Group
+Beam Benefits
+Belka
+Bemind
+Benefex
+Benshi.ai
+Betterment
+BetterPT
+bevelop
+BigBinary
+BioConnect
+Bitchief Technology Services
+bitExpert AG
+Bitpanda
+Bits of Love
+Bitso
+Blackdot Solutions
+BlackTech
+Blendle
+blogfoster
+Bloom Works
+Bluesoft
+Bocoup
+BookingSync
+BoomTown
+Botika
+Bouvet
+Bramble
+Breather
+BrightHR
+brightwheel
+Broad Institute's Data Sciences Platform
+Brooklyn Data Co
+btw
+Bubblin Superbooks
+Buffer
+Bugcrowd
+Built In
+Busbud
+ByBox
+BYU OIT
+Cabify
+CACI Rome
+Calendly
+Capgemini UK Java Team
+CARTO
+CASHLINK
+Causeway
+Checkout 51
+Chef
+CHG-MERIDIAN
+Children's Hospital Los Angeles phenom
+CircleCI
+City of Boston's Analytics Team
+CJ Affiliate
+ClickMagick
+Clockwork Consulting
+Cloud Consultants
+CloudBees
+ClusterDev
+Code Orange
+Cogent Labs
+Cognitran
+Cogram
+combyne
+COMPEON
+Concordia Publishing House
+Condé Nast International
+Container Solutions
+Contino
+Convious
+Cookpad
+Coorp Academy
+Cosium
+Cossack Labs
+Cox Enterprises
+COYO
+Crownstone
+cube19
+Cueston
+Cultivate
+Culture Foundry
+CurrencyTransfer
+CX_1 evac
+CX_1 Maine
+CX_1 Stanford
+CX_1 Tulane
+CX_1 UCSF
+CX_1 UTSys_TN
+CX_1 Vandy
+CX_1001 Texas Children's oracle
+CX_1002 UTHSCSA
+Dare
+Data Theorem
+DataChef
+DataMade
+Def Method
+Delivery Much
+Dentolo
+DEV
+DevBoost
+Development Seed
+Devfolio
+DevsData
+DG-i
+DICE
+Digia
+Digitally Imported
+DigitalService
+Dixa
+Doctolib
+Doist
+Dollar Shave Club
+Double Nines
+Draft Fantasy
+Draftbit
+Drawbotics
+drchrono
+Drivy
+DroneDeploy
+DuckDuckGo
+Eaze
+Ecaresoft
+Echobind
+Edenspiekermann
+EF Education First
+Efishery
+Eidu
+El Niño
+El Passion
+Electric Pulp
+Elements Interactive
+Ellucian
+elmah.io
+Emergent Software
+End Point Dev
+Engel & Völkers Technology
+Enhancv
+Enki
+Equal Experts
+Ericsson
+Etermax
+Etix Everywhere
+EURA NOVA
+EWORX
+Exoscale
+Eyevinn Technology
+Facebook (Front End Engineer)
+Fairwinds
+FastBill
+FeatherFlow
+Fetch Rewards
+Filestage.io
+FINE
+FireHire
+Firemind
+Flatfox
+Flower Labs
+Fluidly
+Fold
+Fonoa
+Fooji
+Form3
+Founders
+Foundry Interactive
+Fourthwall
+Frappe
+FreeAgent
+Freeletics
+Funda
+FundApps
+Garmin
+Garner
+Gasket Games
+Gemini
+GenUI
+Ghost Inspector
+GitHub
+GitLab
+Glassdoor
+Glints
+Gower Street Analytics
+Grace Hill
+Graffino
+Grafton Studio
+Gram Games
+Gramercy Tech
+Grape
+Graph Digital
+Graphicacy
+Gridscale
+Hackensack Meridian Health phenom
+Hacktiv8
+Harvard Library Innovation Lab
+Hashnode
+Hashrocket
+HE:labs
+HeavenHR
+HelloFresh
+Hero Digital
+Heroku
+HigherEdJobs
+Hill Holliday
+Hireology
+Hiventive
+HN Who's Hiring
+Holaluz - Platform Team
+Housemarque
+https://broadinstitute.avature.net/en_US/careers/SearchJobs/
+https://buffer.com/journey
+https://careers.ll.mit.edu/
+https://careers.pageuppeople.com/763/cw/en-us/listing/
+https://careers.pageuppeople.com/822/cw/en-us/listing/
+https://careers.pageuppeople.com/865/cw/en-us/listing/
+https://careers.pageuppeople.com/875/cw/en-us/listing/
+https://careers.pageuppeople.com/968/cw/en-us/listing/
+https://careers.pnnl.gov/jobs
+https://careers.sdsu.edu/en-us/listing/
+https://careers.slac.stanford.edu/
+https://careers-sri.icims.com/
+https://careers.udel.edu/en-us/listing/
+https://careers.uoregon.edu/en-us/listing/
+https://careersearch.stanford.edu/hcmUI/CandidateExperience/en/sites/SLAC
+https://explore.jobs.ufl.edu/en-us/listing/
+https://jobs.ascension.org
+https://jobs.bcm.edu/
+https://jobs.hackensackmeridianhealth.org
+https://jobs.hopkinsmedicine.org
+https://jobs.hr.uconn.edu/en-us/listing/
+https://jobs.lbl.gov/
+https://jobs.mdanderson.org
+https://jobs.nyulangone.org
+https://jobs.ornl.gov/
+https://jobs.stanfordhealthcare.org
+https://jobs.uic.edu/
+https://lanl.jobs/
+https://sandia.jobs/jobs/
+https://uic.csod.com/ux/ats/careersite/1/home?c=uic
+https://www.employment.mtu.edu/en-us/listing/
+https://www.jhuapl.edu/careers
+https://www.kaiserpermanentejobs.org
+/ https://www.kaiserpermanentejobs.org Kaiser Permanente taleo_or_phenom
+https://www.salk.edu/about/careers/open-positions/
+Humi Inc
+I|O
+Icalia Labs
+Ideamotive
+IDEO
+Indiana Farm Bureau Insurance
+INEVITABLE
+InfoSum
+inKind Capital
+Integral.
+Intelipost
+Interfrog Produktion GmbH
+InvestSuite
+IONOS SE
+IT Experts
+itdesign
+iTrellis
+iZettle
+Jamasoftware
+Jamit Labs
+Jane Technologies (iheartjane.com)
+Jeli
+Jetstack
+Jitbit
+Jobright public pages
+JobScout RSS feed
+Jobtome
+Johns Hopkins Medicine phenom
+Journal Tech
+Jumbo
+JustWatch
+Kahoot!
+Kata.ai
+Kayako
+KEF Robotics
+Kiến Guru
+Kinsta
+KNPLabs
+Koala
+KodeKloud
+Kongregate
+Kontainer
+Korbit
+Kulkul Tech
+KUNGFU.AI
+Lab.Coop
+Lab49
+Landing.jobs
+Leapsome
+Legalstart.fr
+Liberty Mutual
+Librato
+Lightricks
+LinkAja
+LinkResearchTools
+Linx Systems
+lise GmbH
+Listium
+Litmus
+LittleThings
+Lob
+Locastic
+Logic Soft
+LonRes
+LookBookHQ
+Lyft's Mobile Team
+Lykon
+Made Tech
+Major League Soccer
+MakeMusic
+Mavenlink
+Maxio
+MD Anderson phenom
+Me & Company
+MealMe
+Media Pop
+Meltwater
+Mercado Livre
+Metro Markets
+mfind
+milch & zucker
+Minute Media
+Mirumee
+Mixmax
+Mobile Reality
+MobileCashout
+Mobilethinking
+Mode
+Molten Cloud
+Moneytree Front-end Web Team
+Monite
+Monzo
+Mutual Mobile
+Mutual of Omaha
+Mutually Human Software
+MyHeritage
+Naologic
+Native Instruments
+Neoteric
+NerdWallet
+Netlandish
+Neulabs
+New Relic
+Nexapp
+Nexcess.net
+Nimble
+Niteoweb
+Nitro
+Nmbrs
+Noa
+NodeSource
+Nomoko,camera
+Norbsoft
+NordPass
+Nova Care
+NoviCap
+Novoda
+Novus Partners
+Nozbe
+numberly
+Nutshell
+NYU Langone Health phenom_or_silkroad
+O'Reilly Media
+Oak Street Health
+Object Partners, Inc.
+Objective, Inc.
+OCTO Technology
+Olist
+OneSignal
+optilyz
+Optum
+Ori
+OSISM
+Outlandish
+Paessler AG
+Pagar.me
+Pager
+PagerDuty
+Parabol
+Pariveda Solutions
+Passiv
+PayByPhone
+Peaksware Companies (TrainingPeaks, TrainHeroic, MakeMusic)
+Pex
+Phoodster
+Pismo
+Pixium Digital
+Platform.sh
+Platform45
+Platogo Interactive Entertainment GmbH
+Plivo
+Poki
+Popular Pays
+Posit
+Primary
+PromptWorks
+PropertyCaptain
+Pygmalios
+Quiet Light Communications
+Quizizz
+Ragnarson
+Railscarma
+Railslove
+RapidAPI
+Rapptr Labs
+Reaktor
+Red Badger
+Red Balloon Security
+Redgate
+Reducer
+Reflektive
+Relabe
+Resin.io
+RestaurantOps
+Retail Pulse
+Rever
+ReviewTrackers
+Rex Software
+Rocket Alumni Solutions
+Rocket Travel
+Rockode
+Rose Digital
+Ruangguru
+RubyGarage
+RVU
+Séntisis
+SAF Group
+SafeButler
+Sahaj Software
+Sailing Byte
+Sakari
+SaleCycle
+Salesfive
+Schibsted Tech Polska
+SearchApi
+Sensor Tower
+Sensu
+SerpApi
+Ship&co
+Shogun
+Shortcut
+ShuttleCloud
+Signal AI
+SigNoz
+Simpli.fi
+Sixt
+Skylight Digital
+Skyrise Pro
+Small Improvements
+Smile.io
+Social Tables
+Sogilis
+Springer Nature (Asia)
+SpronQ
+Squadcast
+Square
+Square Sense
+Srijan Technologies
+Stacc
+Stackgenie
+Stanford Health Care (Gate 8 CAP — scan only) phenom
+Stardog Union
+StashAway
+Statflo
+store2be
+Storytel
+Stride Consulting
+Structura Biotechnology
+STRV
+STYLABS
+Subvertical (VerticalChange)
+Sulvo
+SumUp
+SuperAwesome
+SurveySparrow
+SVTi (Sveriges Television)
+Swiftly
+Symphony Commerce
+Symplicity
+SysGarage
+TableCheck
+Tailor Brands
+tails.com
+Take-Two Interactive
+Tandem
+Tanooki Labs
+Tara AI
+Tattoodo
+Taxdoo
+Teamwork.com
+Ten Thousand Coffees
+Textio
+The LEGO Group
+The Nerdery
+Thinkmill
+Thinslices
+thoughtbot
+ThoughtWorks
+ThoughtWorks Singapore
+ThreatSpike Labs
+Tilde
+Timbuktu
+Timeless
+Tipalti
+Toowoxx
+Toucan Toco
+Touché
+TrainHeroic
+TrainingPeaks
+Transparent Classroom
+Trendency
+TripStack
+Truefit
+Truora
+TuneIn
+Twistlock
+Typito
+Ubots
+Unboxed
+Untappd
+Updater
+Upstatement
+Upwave
+Urban Dynamics
+USF USF
+V7
+Valassis Digital
+Valuemotive
+Varsity Tutors
+Vayu Technology
+Vector Informatik GmbH
+Venminder, Inc.
+Verve
+Vinta Software
+Virtually Human
+Vitality South
+VSX
+Waymark
+Weedmaps
+Wellfound
+Wells Fargo (Technology Program)
+wemake.services
+WeMod
+Wend
+Weploy
+WeTransfer
+Wheely
+Wikimedia Foundation
+Windy.com
+Wirecard Brasil
+Wiredcraft
+WyeWorks
+X-Team
+Xebia Security
+XING
+Xplor
+YouGov
+YunoJuno
+Zencargo
+Zenefits (UI Team)
+Zensurance
+Zerodha
+Zweitag

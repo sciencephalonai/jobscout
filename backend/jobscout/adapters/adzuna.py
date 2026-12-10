@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from math import ceil
 
-from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError
+from jobscout.adapters.base import CompliantHttpClient, DomainBlockedError, paginate_by_query
 from jobscout.config import settings
 from jobscout.normalize import normalize_remote
 
@@ -104,7 +104,9 @@ class AdzunaAdapter:
         Parameters
         ----------
         keywords:
-            Search terms joined with a space as the ``what`` parameter.
+            Search terms, each queried separately as its own ``what`` parameter
+            (joining them returns far fewer results — the same Adzuna/Workday-
+            style near-phrase-match issue as elsewhere in this codebase).
         location:
             Free-text location forwarded as the ``where`` parameter.
             Pass ``None`` to search globally (within the country).
@@ -123,11 +125,40 @@ class AdzunaAdapter:
             )
             return
 
-        what = " ".join(k.strip() for k in keywords if k.strip())
-        if not what:
+        clean_keywords = [k.strip() for k in keywords if k.strip()]
+        if not clean_keywords:
             log.warning("AdzunaAdapter.search called with empty keywords — skipping")
             return
 
+        # One real query per role-type keyword instead of joining every keyword
+        # into a single AND-style phrase, which almost never matches a real job
+        # title (e.g. "data scientist machine learning engineer data analyst"
+        # is not a substring of any real posting). Sequential, not threaded:
+        # CompliantHttpClient's per-domain rate limiter is not thread-safe, so
+        # concurrent calls to the same domain would either race the limiter or
+        # require a bypass — neither is acceptable under this project's
+        # compliance rules. Cross-source parallelism (this adapter running
+        # alongside others) already provides the wall-clock speedup.
+        # clean_keywords is guaranteed non-empty here (early return above), so
+        # `kw` is always a real str — narrow it for _search_one_keyword.
+        yield from paginate_by_query(
+            clean_keywords,
+            lambda kw, remaining: (
+                (job, job.get("source_job_id") or job.get("url"))
+                for job in self._search_one_keyword(str(kw), location, remaining, since, http)
+            ),
+            results_wanted,
+        )
+
+    def _search_one_keyword(
+        self,
+        what: str,
+        location: str | None,
+        results_wanted: int,
+        since: datetime | None,
+        http: CompliantHttpClient,
+    ) -> Iterator[dict]:
+        """Run one Adzuna query for a single role-type keyword string."""
         # Adzuna's `where` is a *geographic* filter only — passing "remote"
         # matches no location and returns zero results. When a remote location
         # is requested, fold the term into the keyword query and leave `where`
@@ -143,7 +174,6 @@ class AdzunaAdapter:
             if total_yielded >= results_wanted:
                 break
 
-            yielded_for_country = 0
             page = 1
 
             while total_yielded < results_wanted:
@@ -157,7 +187,14 @@ class AdzunaAdapter:
                     "what": what,
                     "results_per_page": page_size,
                     "content-type": "application/json",
-                    "full_description": "1",
+                    # NOT "full_description": "1" — Adzuna currently returns
+                    # HTTP 400 for that param (verified directly against the
+                    # live API 2026-08-18; descriptions are already present
+                    # in the default response, so nothing is lost by omitting
+                    # it). This was a silent, pre-existing bug: every prior
+                    # AdzunaAdapter call failed with 0 results, masked by the
+                    # separate joined-keyword bug that meant this code path
+                    # was never actually exercised end-to-end before.
                 }
                 if where:
                     params["where"] = where
@@ -207,18 +244,7 @@ class AdzunaAdapter:
                     if job is not None:
                         yield job
                         total_yielded += 1
-                        yielded_for_country += 1
 
-                log.debug(
-                    "Adzuna country=%s page=%d: got %d results (total yielded so far: %d)",
-                    country,
-                    page,
-                    len(results),
-                    total_yielded,
-                )
-
-                # If the page came back with fewer results than requested, we've
-                # exhausted this country.
                 if len(results) < page_size:
                     break
 

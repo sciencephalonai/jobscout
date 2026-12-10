@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import csv
+import io
 import json
 import logging
 import re
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import duckdb
 from dotenv import set_key
 from fastapi import (
     BackgroundTasks,
     Body,
+    Depends,
     FastAPI,
     File,
     Form,
@@ -27,6 +33,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel
 
 from jobscout import security as security_guards
 from jobscout.api.admin import router as admin_router
@@ -46,6 +53,7 @@ from jobscout.logging_config import configure_logging
 from jobscout.models import (
     GHOST_STALE_DAYS,
     Company,
+    Connection,
     Job,
     JobsResponse,
     PipelineAnalytics,
@@ -54,6 +62,7 @@ from jobscout.models import (
     SavedSearch,
     TailoredResumeRecord,
     UserProfile,
+    validate_company_network_safety,
 )
 from jobscout.normalize import compute_job_id
 from jobscout.relational import RelationalStore, make_relational_store
@@ -98,13 +107,14 @@ from jobscout.services.query_service import (
     _profile_search_query,
     _semantic_scores,
 )
+from jobscout.services.registry import careers_url_for
 from jobscout.services.source_config import (
     _RUNTIME_SOURCE_OVERRIDES,
     _TOGGLABLE_SOURCES,
     _enabled_source_names,
     _load_sources_cfg,
 )
-from jobscout.source_intelligence import source_kind
+from jobscout.source_intelligence import ACADEMIC_TIER1_TITLES, source_kind
 from jobscout.store import COLLECTION_NAME, WeaviateStore
 from jobscout.tailor import (
     EligibilityError,
@@ -171,54 +181,142 @@ def _should_seed_first_run(
     return _index_is_empty(store)
 
 
+def _safe_close(store: Any, name: str) -> None:
+    """Close *store*, logging (not raising) if ``close()`` itself fails.
+
+    Used only while handling another exception (or during normal shutdown) —
+    a close failure must never mask the real error being propagated, and must
+    never stop a SECOND store's close from being attempted (Round 8 F-review:
+    both `weaviate_store.close()` and `relational_store.close()` used to be
+    called bare in the lifespan's except/finally blocks — an exception from
+    the first would skip the second, leaking it).
+    """
+    try:
+        store.close()
+    except Exception:
+        log.warning("%s_close_failed", name, exc_info=True)
+
+
+def _sync_frontend_api_port() -> None:
+    """Keep `frontend/.env.local`'s `VITE_API_PORT` in sync with whatever
+    port THIS process is actually bound to — no matter how it was started.
+
+    Before this, only `scripts/run.sh` wrote that file, and it did so
+    BEFORE starting uvicorn (predictive, not observed). A bare
+    `uvicorn backend.jobscout.api.main:app --reload` (no `--port`, uvicorn's
+    own real default is 8000) never touched the file at all — so a stale
+    value left by an earlier `run.sh` run (which prefers 8001) silently
+    outlived it, and the next manual run mismatched with no error until the
+    UI's every `/api/*` call hit a dead proxy target. Parsing `sys.argv` for
+    an explicit `--port` (uvicorn's own CLI flag) and writing it EVERY
+    startup makes this self-correcting regardless of entrypoint: run.sh's
+    own `--port` flag round-trips harmlessly (same value, idempotent
+    overwrite); a bare `--reload` run now correctly declares 8000.
+
+    Best-effort — a write failure (repo checked out with no `frontend/`
+    dir, read-only filesystem) must never block startup.
+    """
+    try:
+        port = "8000"  # uvicorn's own default when --port is omitted
+        argv = sys.argv
+        for i, arg in enumerate(argv):
+            if arg == "--port" and i + 1 < len(argv):
+                port = argv[i + 1]
+                break
+            if arg.startswith("--port="):
+                port = arg.split("=", 1)[1]
+                break
+        env_path = Path("frontend/.env.local")  # CWD-relative, same convention
+        if env_path.parent.is_dir():            # as sources.yaml/relational_db_path
+            env_path.write_text(f"VITE_API_PORT={port}\n")
+    except Exception:
+        log.warning("frontend_api_port_sync_failed", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Open the Weaviate + DuckDB stores for the app's lifetime, then close them."""
+    """Open the Weaviate + DuckDB stores for the app's lifetime, then close them.
+
+    Round 8 S3-T1: everything between opening the first store and ``yield`` can
+    throw (registry sync is self-guarded, but `make_relational_store()`,
+    `start_scheduler()`, and the seed-thread setup are not) — a failure there
+    used to leak whichever store(s) were already open (observed: a
+    `duckdb.IOException` from a stale lock left the Weaviate client's socket
+    open, "Con004" warning). Both acquire-and-fail paths below close what they
+    opened before re-raising.
+    """
     configure_logging()
-    # Both stores connect synchronously in their constructors.
+    _sync_frontend_api_port()
     weaviate_store = WeaviateStore()
-    relational_store = make_relational_store()
-    app.state.weaviate_store = weaviate_store
-    app.state.relational_store = relational_store
-    # A crash mid-ingest leaves run rows stuck 'running' — reconcile them at startup.
-    reaped = relational_store.reap_stale_runs()
-    log.info("stores_open reaped_stale_runs=%s", reaped)
-    # Project every configured ATS board plus curated direct-apply target into
-    # the company registry. Only verified public boards are refreshable;
-    # bespoke/Oracle/company-hosted targets remain safe outbound links.
     try:
-        from jobscout.services.registry import register_configured_companies
-        n = register_configured_companies(relational_store, _load_sources_cfg())
-        log.info("configured_company_registry_synced count=%s", n)
-    except Exception as exc:  # noqa: BLE001 — never block startup on the sync
-        log.warning("configured company registry sync skipped (%s)", exc)
-    # Optional daily auto-refresh (OFF by default; see jobscout.scheduler).
-    from jobscout import scheduler as _sched
-    _sched.start_scheduler(
-        lambda: _refresh_watchlist(
-            weaviate_store, relational_store, settings.embed_daily_budget, []
+        relational_store = make_relational_store()
+    except duckdb.IOException as exc:
+        _safe_close(weaviate_store, "weaviate")
+        if "lock" in str(exc).lower():
+            raise RuntimeError(
+                f"Cannot open the DuckDB file — another process already holds its "
+                f"write lock. Find and stop it (the original error names the PID), "
+                f"or start via ./scripts/run.sh, which clears a lock left by a dead "
+                f"process automatically. Original error: {exc}"
+            ) from exc
+        raise
+    except Exception:
+        _safe_close(weaviate_store, "weaviate")
+        raise
+    try:
+        app.state.weaviate_store = weaviate_store
+        app.state.relational_store = relational_store
+        # A crash mid-ingest leaves run rows stuck 'running' — reconcile them at startup.
+        reaped = relational_store.reap_stale_runs()
+        log.info("stores_open reaped_stale_runs=%s", reaped)
+        # Project every configured ATS board plus curated direct-apply target into
+        # the company registry. Only verified public boards are refreshable;
+        # bespoke/Oracle/company-hosted targets remain safe outbound links.
+        try:
+            from jobscout.services.registry import register_configured_companies
+            n = register_configured_companies(relational_store, _load_sources_cfg())
+            log.info("configured_company_registry_synced count=%s", n)
+        except Exception as exc:  # noqa: BLE001 — never block startup on the sync
+            log.warning("configured company registry sync skipped (%s)", exc)
+        # Optional daily auto-refresh (OFF by default; see jobscout.scheduler).
+        from jobscout import scheduler as _sched
+        _sched.start_scheduler(
+            lambda: _refresh_watchlist(
+                weaviate_store, relational_store, settings.embed_daily_budget, []
+            )
         )
-    )
-    # First-run seed: make a fresh deployment non-empty with ONE bounded, live
-    # ingest (never a committed snapshot — jobs go stale). Runs in a background
-    # thread so startup isn't blocked; guarded so it happens at most once.
-    app.state.seeding = False
-    if _should_seed_first_run(weaviate_store, relational_store):
-        import threading
-        app.state.seeding = True
+        # First-run seed: make a fresh deployment non-empty with ONE bounded, live
+        # ingest (never a committed snapshot — jobs go stale). Runs in a background
+        # DAEMON thread so startup isn't blocked and it can't itself hold up
+        # process exit; guarded so it happens at most once. Note: the ingest it
+        # runs (`_run_ingestion`) opens its own short-lived, non-daemon
+        # `ThreadPoolExecutor`s, bounded by the embed budget — a shutdown signal
+        # arriving mid-seed can still delay process exit until those finish (not
+        # indefinitely; logged below for visibility, not silently).
+        app.state.seeding = False
+        if _should_seed_first_run(weaviate_store, relational_store):
+            import threading
+            app.state.seeding = True
 
-        def _seed_worker() -> None:
-            try:
-                seed_first_run(weaviate_store, relational_store)
-            finally:
-                app.state.seeding = False
+            def _seed_worker() -> None:
+                try:
+                    seed_first_run(weaviate_store, relational_store)
+                finally:
+                    app.state.seeding = False
 
-        threading.Thread(target=_seed_worker, name="first-run-seed", daemon=True).start()
+            threading.Thread(target=_seed_worker, name="first-run-seed", daemon=True).start()
+    except Exception:
+        _safe_close(weaviate_store, "weaviate")
+        _safe_close(relational_store, "relational")
+        raise
     try:
         yield
     finally:
-        weaviate_store.close()
-        relational_store.close()
+        if app.state.seeding:
+            log.warning("shutdown_during_first_run_seed — process exit may be "
+                        "delayed until the seed's in-flight embed batch finishes")
+        _safe_close(weaviate_store, "weaviate")
+        _safe_close(relational_store, "relational")
         log.info("stores_closed")
 
 
@@ -373,7 +471,12 @@ async def health(request: Request) -> dict[str, Any]:
     provider, llm_key, _model = active_llm_configuration()
     store: WeaviateStore = request.app.state.weaviate_store
     try:
-        weaviate_ok = bool(store._client.is_ready())
+        # is_ready() is a blocking network call — running it directly on the
+        # event loop (uvicorn is single-worker here) stalls EVERY other
+        # request, including unrelated ones, whenever Weaviate is slow to
+        # respond (e.g. under write pressure from a large watchlist refresh).
+        # Offload it like every other blocking call in this file.
+        weaviate_ok = bool(await run_in_threadpool(store._client.is_ready))
     except Exception:  # noqa: BLE001
         weaviate_ok = False
 
@@ -406,23 +509,50 @@ async def health(request: Request) -> dict[str, Any]:
     }
 
 
-@app.get("/api/jobs", response_model=JobsResponse, tags=["jobs"])
-async def list_jobs(
-    request: Request,
+class CountableJobFilters(BaseModel):
+    """Query params shared by ``/api/jobs`` and ``/api/jobs/count-since`` —
+    exactly the subset ``build_filters``/``_count_matches`` (query_service.py)
+    actually consult. Round 10 S2: these used to be two independently
+    hand-declared parameter lists (one here on `list_jobs`, one on
+    `count_jobs_since`) that could silently drift — a filter renamed or
+    added to one endpoint's declaration doesn't reach the other unless
+    someone remembers to update both by hand.
+
+    Built by the ``_countable_job_filters`` dependency function below (NOT
+    FastAPI's ``Annotated[Model, Query()]`` query-parameter-model shortcut —
+    that feature silently fails to expand the model into individual query
+    params when the module has ``from __future__ import annotations``
+    (confirmed by isolated repro; this whole file relies on that import for
+    its `X | None` syntax, so the shortcut isn't usable here). The older,
+    always-correct pattern — one dependency FUNCTION with individual
+    ``Query(...)`` params that builds and returns this model — gets the same
+    single-declaration guarantee without the postponed-annotations pitfall.
+
+    Field names match `_count_matches`'s expected filter-dict keys 1:1 on
+    purpose — ``model_dump()`` IS that dict, no re-mapping needed.
+    """
+
+    q: str | None = None
+    remote: list[str] | None = None
+    visa: list[str] | None = None
+    exp: list[str] | None = None
+    source: list[str] | None = None
+    company_size: list[str] | None = None
+    employer_type: list[str] | None = None
+    cap_exempt: list[str] | None = None
+    security_clearance: list[str] | None = None
+    exclude_no_sponsorship: bool = False
+    h1b_sponsor: bool = False
+    everify: bool = False
+    date_range: str | None = None
+    alpha: float = 0.5
+
+
+def _countable_job_filters(
     q: str | None = Query(None, description="Full-text / semantic search query"),
-    location: str | None = Query(None),
     remote: list[str] | None = Query(None, description="repeatable: remote|onsite|hybrid"),
     visa: list[str] | None = Query(None, description="repeatable: yes|no|unclear|not_mentioned"),
     exp: list[str] | None = Query(None, description="repeatable experience band: entry|mid|senior|lead"),
-    date_range: str | None = Query(
-        None, description="6h|12h|18h|24h|7d|14d|21d|1m|custom"
-    ),
-    date_from: str | None = Query(
-        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
-    ),
-    date_to: str | None = Query(
-        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
-    ),
     source: list[str] | None = Query(None, description="repeatable source name"),
     company_size: list[str] | None = Query(
         None, description="repeatable size bucket: 1-50|51-200|201-500|501-1000|1001-5000|5000+"
@@ -430,11 +560,48 @@ async def list_jobs(
     employer_type: list[str] | None = Query(
         None, description="repeatable: university|hospital|nonprofit|government|for_profit|unclear"
     ),
-    cap_exempt: list[str] | None = Query(
-        None, description="repeatable: yes|likely|no|unknown"
-    ),
+    cap_exempt: list[str] | None = Query(None, description="repeatable: yes|likely|no|unknown"),
     security_clearance: list[str] | None = Query(
         None, description="repeatable: required|preferred|none|unclear"
+    ),
+    exclude_no_sponsorship: bool = Query(
+        False,
+        description="Hide explicit no-sponsorship + citizenship-required roles (keeps the "
+        "~96% that say nothing about visa). The sensible default for visa-needing users.",
+    ),
+    h1b_sponsor: bool = Query(
+        False, description="Only companies in the public DoL H-1B filer list (proven sponsors)"
+    ),
+    everify: bool = Query(
+        False, description="Only known E-Verify employers (required for the STEM OPT extension)"
+    ),
+    date_range: str | None = Query(None, description="6h|12h|18h|24h|7d|14d|21d|1m|custom"),
+    alpha: float = Query(0.5, ge=0.0, le=1.0, description="Hybrid blend: 0=keyword, 1=vector"),
+) -> CountableJobFilters:
+    """The ONE place these query params are declared — see
+    `CountableJobFilters`'s docstring for why."""
+    return CountableJobFilters(
+        q=q, remote=remote, visa=visa, exp=exp, source=source,
+        company_size=company_size, employer_type=employer_type, cap_exempt=cap_exempt,
+        security_clearance=security_clearance, exclude_no_sponsorship=exclude_no_sponsorship,
+        h1b_sponsor=h1b_sponsor, everify=everify, date_range=date_range, alpha=alpha,
+    )
+
+
+@app.get("/api/jobs", response_model=JobsResponse, tags=["jobs"])
+async def list_jobs(
+    request: Request,
+    shared: CountableJobFilters = Depends(_countable_job_filters),
+    location: str | None = Query(None),
+    date_from: str | None = Query(
+        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
+    ),
+    date_to: str | None = Query(
+        None, description="ISO date string (YYYY-MM-DD), used when date_range=custom"
+    ),
+    company: list[str] | None = Query(
+        None, description="repeatable employer display name (exact per job.company) — "
+        "filter to one or more specific companies, from For You/Discover/any view"
     ),
     category: list[str] | None = Query(
         None, description="repeatable: software_eng|data_ml_ai|devops_infra|security|product_mgmt|design_ux|management|other"
@@ -447,11 +614,6 @@ async def list_jobs(
     ),
     exclude_recruiter: bool = Query(
         False, description="Drop recruiter/aggregator postings (prefer direct employers)"
-    ),
-    exclude_no_sponsorship: bool = Query(
-        False,
-        description="Hide explicit no-sponsorship + citizenship-required roles (keeps the "
-        "~96% that say nothing about visa). The sensible default for visa-needing users.",
     ),
     exclude_ghost: bool = Query(
         False,
@@ -469,12 +631,6 @@ async def list_jobs(
         description="Only explicit new-grad / university / early-career / rotational programs "
         "(the best-fit, least-contested roles for fresh graduates).",
     ),
-    h1b_sponsor: bool = Query(
-        False, description="Only companies in the public DoL H-1B filer list (proven sponsors)"
-    ),
-    everify: bool = Query(
-        False, description="Only known E-Verify employers (required for the STEM OPT extension)"
-    ),
     direct_sources_only: bool = Query(
         False, description="Only official employer ATS and government job boards"
     ),
@@ -490,9 +646,6 @@ async def list_jobs(
     ),
     dedupe: bool = Query(
         True, description="Collapse near-duplicate reposts (same company+title) on the page"
-    ),
-    alpha: float = Query(
-        0.5, ge=0.0, le=1.0, description="Hybrid blend: 0=keyword, 1=vector"
     ),
     sort: str = Query(
         "relevance", description="posted_desc|relevance|salary_desc"
@@ -511,7 +664,39 @@ async def list_jobs(
     page_size: int = Query(20, ge=1, le=200),
     background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
 ) -> JobsResponse:
-    """Search/browse jobs with filters; with a profile, attach verdicts, apply recommendation gating, and self-refill a sparse For You feed."""
+    """Search/browse jobs with filters; with a profile, attach verdicts, apply
+    recommendation gating, and self-refill a sparse For You feed.
+
+    ``recommendation_only=true`` (needs ``profile_id``) returns only jobs past
+    every profile-fit gate; ``target_min`` then progressively widens the
+    lookback through ~1 month without adding unrelated filler (ignored if
+    ``date_range`` is set). A sparse/stale recommendation request kicks off a
+    deduplicated, cooldown- and quota-bounded background refill and reports
+    ``recommendation_refreshing=true``. Cost: a recommendation refill spends
+    DeepSeek + Gemini calls per new job — mind the Gemini free-tier daily cap.
+    """
+    # Round 10 S2: unpacked from the shared `CountableJobFilters` dependency
+    # (see its docstring above `list_jobs`) instead of individual params —
+    # the rest of this function is untouched, using these same local names.
+    # S2-review: these 14 names are a READ-ONLY, one-way copy — `shared` is
+    # never read again below this block, so reassigning one of these locals
+    # would silently diverge from it with no warning. Adding a NEW field to
+    # `CountableJobFilters` that this function should also use means adding
+    # it here too (this tuple, not type-checked); `count_jobs_since` doesn't
+    # have this gap — it uses `shared.model_dump()` directly — but rewriting
+    # every reference in this ~370-line body to `shared.*` was judged a
+    # bigger, riskier diff than this ticket's actual goal (fixing endpoint
+    # drift) warranted. `test_shared_job_filters_values_actually_flow_through`
+    # in test_api_smoke.py is the real guard against a field going missing
+    # from either endpoint's wiring.
+    (q, remote, visa, exp, source, company_size, employer_type, cap_exempt,
+     security_clearance, exclude_no_sponsorship, h1b_sponsor, everify,
+     date_range, alpha) = (
+        shared.q, shared.remote, shared.visa, shared.exp, shared.source,
+        shared.company_size, shared.employer_type, shared.cap_exempt,
+        shared.security_clearance, shared.exclude_no_sponsorship,
+        shared.h1b_sponsor, shared.everify, shared.date_range, shared.alpha,
+    )
     from_d, to_d, preset = _date_range_to_dates(date_range, date_from, date_to)
     store: WeaviateStore = request.app.state.weaviate_store
 
@@ -529,6 +714,7 @@ async def list_jobs(
             remote=remote,
             visa=visa,
             source=source,
+            company=company,
             company_size=company_size,
             exp=exp,
             employer_type=employer_type,
@@ -558,6 +744,33 @@ async def list_jobs(
             sort=sort_override if sort_override is not None else sort,
             page=page_override if page_override is not None else page,
             page_size=page_size_override if page_size_override is not None else page_size,
+            include_facets=include_facets,
+        )
+
+    async def _search_off_loop(
+        window: str | None,
+        *,
+        query_override: str | None = None,
+        sort_override: str | None = None,
+        page_override: int | None = None,
+        page_size_override: int | None = None,
+        include_facets: bool = True,
+    ) -> JobsResponse:
+        """Round 10 UX-latency fix: `_search`/`execute_search` is a blocking
+        Weaviate client call (up to 10 sequential network round-trips per
+        call — see `_fetch_facets`) that was being invoked directly inside
+        this `async def` handler, freezing the ENTIRE backend's single
+        event loop for the full duration of every job search — every other
+        concurrent request (ingest-progress polling, stats, another tab's
+        search) queued behind it. Same bug class Round 10 S1-review already
+        found and fixed for `_probe_ats_slug`; this is the far hotter path
+        (every `/api/jobs` call, not just adding a company). Routed through
+        `run_in_threadpool` so Weaviate I/O happens off the event loop.
+        """
+        return await run_in_threadpool(
+            _search, window,
+            query_override=query_override, sort_override=sort_override,
+            page_override=page_override, page_size_override=page_size_override,
             include_facets=include_facets,
         )
 
@@ -594,7 +807,7 @@ async def list_jobs(
         used = ladder[0]
         for window in ladder:
             try:
-                candidates = _search(
+                candidates = await _search_off_loop(
                     window,
                     query_override=recommendation_query,
                     sort_override="relevance" if sort == "match" else sort,
@@ -607,7 +820,7 @@ async def list_jobs(
                     raise
                 log.warning("profile recommendation retrieval failed; using recent candidates", exc_info=True)
                 recommendation_query = None
-                candidates = _search(
+                candidates = await _search_off_loop(
                     window,
                     sort_override="relevance" if sort == "match" else sort,
                     page_override=1,
@@ -654,16 +867,16 @@ async def list_jobs(
     elif target_min and date_range is None:
         # Generic progressive search still widens on raw results because there
         # is no profile verdict to evaluate.
-        result = _search(PROGRESSIVE_LADDER[0])
+        result = await _search_off_loop(PROGRESSIVE_LADDER[0])
         used = PROGRESSIVE_LADDER[0]
         for window in PROGRESSIVE_LADDER[1:]:
             if result.total >= target_min:
                 break
-            result = _search(window)
+            result = await _search_off_loop(window)
             used = window
         result.lookback_window = used
     else:
-        result = _search(preset)
+        result = await _search_off_loop(preset)
         # Keep the UI's window tag alive when the user picks an explicit
         # window (the ladder paths set this; this path must too).
         result.lookback_window = preset
@@ -686,7 +899,7 @@ async def list_jobs(
                 _profile_search_query(profile) if personalized_only and not q else None
             )
             try:
-                candidates = _search(
+                candidates = await _search_off_loop(
                     candidate_window,
                     query_override=recommendation_query,
                     sort_override="relevance" if sort == "match" else sort,
@@ -698,7 +911,7 @@ async def list_jobs(
                 if recommendation_query is None:
                     raise
                 log.warning("profile recommendation retrieval failed; using recent candidates", exc_info=True)
-                candidates = _search(
+                candidates = await _search_off_loop(
                     candidate_window,
                     sort_override="relevance" if sort == "match" else sort,
                     page_override=1,
@@ -795,8 +1008,16 @@ async def list_jobs(
                 _profile_autofetch_and_clear,
                 # Raw target titles skew senior on most boards; entry terms also
                 # capture "New Grad SWE 2026"-style titles that the verdict
-                # gates actually let through for a junior profile.
-                [*profile.target_titles, "new grad", "early career", "2026 graduate"],
+                # gates actually let through for a junior profile. Academic
+                # Tier 1 titles surface research-lab/university roles that
+                # never appear under an industry title (see
+                # source_intelligence.ACADEMIC_TIER1_TITLES) — added only for
+                # cap-exempt-preferring profiles, since that's the population
+                # actually looking for this track.
+                [
+                    *profile.target_titles, "new grad", "early career", "2026 graduate",
+                    *(ACADEMIC_TIER1_TITLES if profile.prefer_cap_exempt else ()),
+                ],
                 request.app.state.weaviate_store,
                 request.app.state.relational_store,
                 profile,
@@ -862,6 +1083,39 @@ async def jobs_by_state(
     return JobsResponse(
         jobs=jobs, total=len(jobs), page=1, page_size=len(jobs) or 1, verdicts=verdicts,
     )
+
+
+@app.get("/api/jobs/count-since", tags=["jobs"])
+async def count_jobs_since(
+    request: Request,
+    since: str = Query(..., description="ISO timestamp — count jobs ingested after this"),
+    shared: CountableJobFilters = Depends(_countable_job_filters),
+) -> dict[str, int]:
+    """Round 9 S3-T2: "N new jobs since you last loaded" for the browse view's
+    banner — no saved search required. Reuses the same `_count_matches` the
+    saved-search "new for me" badge already uses, just against a client-given
+    timestamp (when the current page was loaded) instead of a saved search's
+    `last_checked_at`. Round 10 S2: filter params now come from the SAME
+    `CountableJobFilters` dependency `/api/jobs` uses — one declaration, not
+    two hand-kept-in-sync ones (see that model's docstring).
+
+    Registered BEFORE `/api/jobs/{job_id}` below — FastAPI matches routes in
+    registration order, and a literal path segment after a path-param route
+    would otherwise be swallowed as `job_id="count-since"`.
+    """
+    try:
+        since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="since must be an ISO timestamp.") from exc
+    store: WeaviateStore = request.app.state.weaviate_store
+    try:
+        # Round 10: off the event loop — same blocking-call-in-async-handler
+        # class as the /api/jobs fix above, just cheaper here since Round 9
+        # already made _count_matches use count_only=True (1 round-trip).
+        count = await run_in_threadpool(_count_matches, store, shared.model_dump(), since_dt)
+    except Exception:  # noqa: BLE001 — best-effort, never fatal to the banner
+        count = 0
+    return {"count": count}
 
 
 @app.get("/api/jobs/{job_id}", response_model=Job, tags=["jobs"])
@@ -1652,6 +1906,69 @@ async def import_applied_jobs(
     return {"rows": len(rows), "marked_applied": matched, "unmatched": unmatched[:20]}
 
 
+@app.post("/api/profiles/{profile_id}/connections/import", tags=["profiles"])
+async def import_connections(
+    profile_id: str, request: Request, file: UploadFile = File(...)
+) -> dict[str, Any]:
+    """Import LinkedIn's "Connections.csv" export (reference-inspired slice —
+    its README: "Import the Connections.csv that LinkedIn lets you
+    download. See who you know at each company").
+
+    Only ``Full Name``/``First Name``+``Last Name``, ``Company``, and
+    ``Position`` columns are read; LinkedIn's export also carries each
+    connection's profile URL and email address, real PII with no use here
+    (this tool never contacts anyone — it only shows "you know N people at
+    X" for the human to act on) — those columns are never even parsed into
+    a value, only skipped over. Replaces the profile's whole connections
+    list (a re-import is the expected way to refresh it, not an append).
+
+    LinkedIn's real export has several "Notes:" preamble lines before the
+    actual header row — skip forward to the first row starting with
+    "First Name" (case-insensitive) before handing off to csv.DictReader.
+    """
+    relational: RelationalStore = request.app.state.relational_store
+    profile = relational.get_profile(profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Profile not found.")
+
+    data = await file.read()
+    security_guards.enforce_upload_limits(file, data)  # dormant unless upload_limits_enabled
+    try:
+        text = data.decode("utf-8-sig")  # LinkedIn's export is UTF-8 with a BOM
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Could not decode the file as UTF-8 text.") from exc
+
+    lines = text.splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.strip().lower().startswith("first name")), None,
+    )
+    if header_idx is None:
+        raise HTTPException(
+            status_code=422,
+            detail='Could not find a "First Name" header row — is this a LinkedIn Connections.csv export?',
+        )
+
+    reader = csv.DictReader(io.StringIO("\n".join(lines[header_idx:])))
+    connections: list[Connection] = []
+    for row in reader:
+        company = (row.get("Company") or "").strip()
+        if not company:
+            continue  # no company on this row — nothing to cross-reference against a job
+        first = (row.get("First Name") or "").strip()
+        last = (row.get("Last Name") or "").strip()
+        name = f"{first} {last}".strip() or "Unknown"
+        connections.append(Connection(
+            name=name,
+            company=company,
+            position=(row.get("Position") or "").strip() or None,
+            connected_on=(row.get("Connected On") or "").strip() or None,
+        ))
+
+    profile.connections = connections
+    relational.upsert_profile(profile)
+    return {"imported": len(connections)}
+
+
 @app.post("/api/profiles/{profile_id}/structure", response_model=UserProfile, tags=["profiles"])
 async def structure_profile_resume(profile_id: str, request: Request) -> UserProfile:
     """Parse the stored resume text into typed sections (one LLM call).
@@ -1848,6 +2165,34 @@ async def tailor_profile_resume(
     if should_skip and not force:
         return {"built": False, "gate": gate}
 
+    # reference-inspired slice: skip the tailoring LLM call entirely when an
+    # up-to-date build already exists for this exact (profile, resume, job)
+    # fingerprint — same cache-key idea as compute_deep_match's fingerprint
+    # cache above, which this endpoint already benefits from for its
+    # deep-match sub-call but never had for the tailoring call itself, the
+    # more expensive of the two. A cache hit can't return `notes`/`warnings`/
+    # `provider`/`model` (TailoredResumeRecord doesn't store them, only the
+    # filename) — an honest, minor UX gap traded for zero repeat LLM cost on
+    # an unchanged profile+job. `force` always bypasses this, same as it
+    # already bypasses the skip gate above.
+    current_fp = deep_match_fingerprint(job, profile)
+    cached = relational.get_tailored(profile_id, job_id) if not force else None
+    if cached is not None and cached.fingerprint and cached.fingerprint == current_fp:
+        # The LaTeX engine's PDF + metrics are persisted on the record, so a
+        # cache hit can still return them (the per-job dashboard needs both).
+        return {
+            "built": True,
+            "gate": gate,
+            "filename": cached.filename,
+            "cached": True,
+            "engine": cached.engine,
+            "metrics": json.loads(cached.metrics_json) if cached.metrics_json else None,
+            "download_url": f"/api/profiles/{profile_id}/tailored/{job_id}",
+            "pdf_download_url": (
+                f"/api/profiles/{profile_id}/tailored/{job_id}/pdf" if cached.pdf_filename else None
+            ),
+        }
+
     check_quota(relational, current_user_id(request), "tailor")  # dormant unless quota_enforced
     try:
         result = await run_in_threadpool(build_tailored_resume, job, profile)
@@ -1865,7 +2210,7 @@ async def tailor_profile_resume(
         title=job.title or "",
         filename=result.filename,
         recommendation="skip" if should_skip else "build",
-        fingerprint=deep_match_fingerprint(job, profile),
+        fingerprint=current_fp,  # computed once above, reused for the cache check too
         engine=result.engine,
         pdf_filename=result.pdf_path.name if result.pdf_path else "",
         metrics_json=json.dumps(metrics) if metrics else "",
@@ -1882,7 +2227,8 @@ async def tailor_profile_resume(
         "provider": result.provider,
         "model": result.model,
         "engine": result.engine,
-        "metrics": metrics,
+        # None, not {}: the UI renders the dashboard on any truthy value.
+        "metrics": metrics or None,
         "download_url": f"/api/profiles/{profile_id}/tailored/{job_id}",
         "pdf_download_url": f"/api/profiles/{profile_id}/tailored/{job_id}/pdf" if has_pdf else None,
     }
@@ -2294,12 +2640,20 @@ async def list_companies(
     direct_apply_only: bool | None = Query(None),
     sort: str = Query("open_roles", description="open_roles|last_checked|name|tier"),
 ) -> list[Company]:
-    """List/filter the company registry."""
+    """List/filter the company registry (the watched-employer entities behind
+    the ATS boards). Unauthenticated read of a global, non-user-scoped table.
+    ``sort`` = open_roles | last_checked | name | tier."""
     rel: RelationalStore = request.app.state.relational_store
     return rel.list_companies(
         tier=tier, ats=ats, size=size, h1b_sponsor=h1b_sponsor,
         enabled=enabled, direct_apply_only=direct_apply_only, order_by=sort,
     )
+
+
+# Shared with ``source_probe._probe_greenhouse`` — boards-api is the JSON API;
+# boards.greenhouse.io is the human board host (same /v1/boards/{slug}/jobs
+# payload). Scripts and this API path must not drift (council M6).
+GREENHOUSE_JOBS_API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
 
 
 def _probe_ats_slug(
@@ -2312,12 +2666,14 @@ def _probe_ats_slug(
     """Probe one ATS slug and return ``{valid, job_count, sample_title, error}``.
 
     Pure read — no side effects. Used by both /validate and /discover.
+    Greenhouse uses :data:`GREENHOUSE_JOBS_API` (same host as
+    ``source_probe._probe_greenhouse``).
     """
     import requests as _req  # lazy import — only needed for ATS probing
 
     try:
         if ats == "greenhouse":
-            url = f"https://boards.greenhouse.io/v1/boards/{slug}/jobs"
+            url = GREENHOUSE_JOBS_API.format(slug=slug)
             r = _req.get(url, timeout=timeout, headers={"User-Agent": "JobScout/1.0"})
             if r.status_code == 200:
                 jobs = r.json().get("jobs", [])
@@ -2371,6 +2727,68 @@ def _probe_ats_slug(
                         "sample_title": jobs[0].get("name") if jobs else None}
             return {"valid": False, "error": f"HTTP {r.status_code}"}
 
+        if ats == "breezy":
+            url = f"https://{slug}.breezy.hr/json?verbose=true"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                jobs = r.json()
+                if not isinstance(jobs, list):
+                    return {"valid": False, "error": "unexpected response shape"}
+                return {"valid": True, "job_count": len(jobs),
+                        "sample_title": jobs[0]["name"] if jobs else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "teamtailor":
+            url = f"https://{slug}.teamtailor.com/jobs.json"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                items = r.json().get("items", [])
+                return {"valid": True, "job_count": len(items),
+                        "sample_title": items[0].get("title") if items else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "personio":
+            url = f"https://{slug}.jobs.personio.de/xml?language=en"
+            r = _req.get(url, timeout=timeout, headers={"User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                import xml.etree.ElementTree as _ET
+                try:
+                    positions = _ET.fromstring(r.text).findall("position")
+                except _ET.ParseError:
+                    return {"valid": False, "error": "unexpected response shape"}
+                sample = None
+                if positions:
+                    name_el = positions[0].find("name")
+                    sample = name_el.text if name_el is not None else None
+                return {"valid": True, "job_count": len(positions), "sample_title": sample}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "trakstar_hire":
+            url = f"https://jsapi.recruiterbox.com/v1/openings?client_name={slug}&limit=5"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                data = r.json()
+                objects = data.get("objects", [])
+                total = (data.get("meta") or {}).get("total", len(objects))
+                return {"valid": True, "job_count": total,
+                        "sample_title": objects[0].get("title") if objects else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
+        if ats == "polymer":
+            url = f"https://api.polymer.co/v1/hire/organizations/{slug}/jobs"
+            r = _req.get(url, timeout=timeout,
+                         headers={"Accept": "application/json", "User-Agent": "JobScout/1.0"})
+            if r.status_code == 200:
+                data = r.json()
+                items = data.get("items", [])
+                total = (data.get("meta") or {}).get("total", len(items))
+                return {"valid": True, "job_count": total,
+                        "sample_title": items[0].get("title") if items else None}
+            return {"valid": False, "error": f"HTTP {r.status_code}"}
+
         if ats == "workday":
             url = (f"https://{slug}.{region}.myworkdayjobs.com"
                    f"/wday/cxs/{slug}/{site}/jobs")
@@ -2409,10 +2827,41 @@ async def validate_company_ats(body: dict[str, Any]) -> dict[str, Any]:
         site=str(body.get("site") or "External").strip(),
     )
     if not result["valid"] and ats not in (
-        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters"
+        "greenhouse", "lever", "ashby", "workday", "rippling", "smartrecruiters", "breezy",
+        "teamtailor", "personio", "trakstar_hire", "polymer",
     ):
         result["error"] = f"Validation not supported for {ats} — add manually."
     return result
+
+
+@app.post("/api/companies/parse-url", tags=["companies"])
+async def parse_company_from_url(body: dict[str, Any]) -> dict[str, Any]:
+    """Paste a job-posting or careers-page URL → auto-detect ATS + probe it live.
+
+    Cleans the URL (strips query/tracking params), matches it against known
+    ATS domain patterns, and — if recognized — validates immediately via the
+    same probe /validate uses. A job-posting URL is fully self-describing for
+    every supported vendor (Workday especially: tenant+region+site all appear
+    in one string), so this collapses the "guess the slug/region/site, hit
+    404, retype" loop into one paste.
+    """
+    url = str(body.get("url", "")).strip()
+    if not url:
+        return {"parsed": False, "error": "url is required"}
+    clean = url.split("?", 1)[0].split("#", 1)[0]
+    parsed = parse_company_url(clean)
+    if parsed is None:
+        return {
+            "parsed": False,
+            "error": "Unrecognized URL — doesn't match a supported ATS domain. Fill in the form manually.",
+        }
+    probe = _probe_ats_slug(
+        ats=parsed["ats"],
+        slug=parsed["slug"],
+        region=parsed.get("region", "wd1"),
+        site=parsed.get("site", "External"),
+    )
+    return {"parsed": True, **parsed, **probe}
 
 
 @app.post("/api/companies/discover", tags=["companies"])
@@ -2425,6 +2874,7 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     4. Return verified candidates sorted by job_count desc (max 20)
     """
     import re
+    from collections import Counter
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     store: WeaviateStore = request.app.state.weaviate_store
@@ -2434,7 +2884,13 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     try:
         from weaviate.classes.query import Filter as _F
         coll = store._client.collections.get("Job")
-        # Aggregator sources only — ATS-adapter jobs are already in the registry
+        # Aggregator sources only — ATS-adapter jobs are already in the registry.
+        # detect_recruiter_post() unconditionally flags every aggregator-sourced
+        # job as is_recruiter_post=True (correct for scoring: "prefer the direct
+        # employer source"), which made an earlier is_recruiter_post==False
+        # filter here self-contradicting with the source filter — the combined
+        # query matched zero jobs, always, for every user. Filter dropped;
+        # unnamed-employer noise is filtered by the len(name) > 1 check below.
         agg_sources = [
             "adzuna", "remotive", "arbeitnow", "jobicy", "remoteok",
             "workingnomads", "themuse", "jobrightai", "rss",
@@ -2442,29 +2898,32 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
         source_filter = _F.any_of([
             _F.by_property("source").equal(s) for s in agg_sources
         ])
-        recruiter_filter = _F.by_property("is_recruiter_post").equal(False)
-        combined = _F.all_of([source_filter, recruiter_filter])
 
         resp = coll.query.fetch_objects(
-            filters=combined,
+            filters=source_filter,
             limit=600,
             return_properties=["company"],
         )
-        from collections import Counter
         name_counts: Counter[str] = Counter()
         for obj in resp.objects:
             raw = obj.properties.get("company")
             name: str = str(raw) if raw else ""
             if name and len(name) > 1:
                 name_counts[name] += 1
-    except Exception:  # noqa: BLE001
+    except Exception:
+        log.warning("discover_companies_query_failed", exc_info=True)
         name_counts = Counter()
 
     if not name_counts:
         return []
 
     # --- Step 2: filter out already-registered companies ---
-    existing_names = {c.name.lower() for c in rel.list_companies()}
+    registered = rel.list_companies()
+    existing_names = {c.name.lower() for c in registered}
+    # Guard against name/slug drift (e.g. a company registered with its slug
+    # as the display name): also exclude by guessed (ats, slug), so a probe
+    # hit that would resolve to an already-registered board never resurfaces.
+    existing_keys = {(c.ats, c.slug) for c in registered}
     candidates = [
         (name, count) for name, count in name_counts.most_common(80)
         if name.lower() not in existing_names
@@ -2490,6 +2949,8 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
         """Live-probe one ATS board slug and report whether it serves jobs."""
         for slug in _slug_variants(name):
             for ats in _ATS_ORDER:
+                if (ats, slug) in existing_keys:
+                    continue
                 result = _probe_ats_slug(ats, slug, timeout=5)
                 if result["valid"] and (result.get("job_count") or 0) > 0:
                     return {
@@ -2513,11 +2974,161 @@ async def discover_companies(body: dict[str, Any], request: Request) -> list[dic
     return results[:20]
 
 
-@app.post("/api/companies", response_model=Company, tags=["companies"])
-async def upsert_company(company: Company, request: Request) -> Company:
-    """Add or update a company in the registry / watchlist."""
+_URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    # Greenhouse: job-boards.greenhouse.io/{slug}[/jobs/{id}], legacy boards.greenhouse.io/{slug}
+    ("greenhouse", re.compile(
+        r"^https?://(?:job-boards|boards)\.greenhouse\.io/([A-Za-z0-9._-]+)(?:/|$)"
+    )),
+    # Lever: jobs.lever.co/{slug}[/{posting-id}]
+    ("lever", re.compile(r"^https?://jobs\.lever\.co/([A-Za-z0-9._-]+)(?:/|$)")),
+    # Ashby: jobs.ashbyhq.com/{slug}[/{posting-id}] — case-sensitive slugs
+    ("ashby", re.compile(r"^https?://jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)(?:/|$)")),
+    # SmartRecruiters: careers.smartrecruiters.com/{slug}[/{posting-id}]
+    ("smartrecruiters", re.compile(
+        r"^https?://careers\.smartrecruiters\.com/([A-Za-z0-9._-]+)(?:/|$)"
+    )),
+    # Breezy: subdomain-based like Workday, not path-based like the others
+    # above — {slug}.breezy.hr[/p/{posting-id}-{title-slug}]. The slug is the
+    # subdomain label itself, so it's captured before ".breezy.hr", not after
+    # a domain segment.
+    ("breezy", re.compile(r"^https?://([A-Za-z0-9-]+)\.breezy\.hr(?:/|$)")),
+    # Teamtailor: also subdomain-based — {subdomain}.teamtailor.com[/jobs/{id}-{title-slug}]
+    ("teamtailor", re.compile(r"^https?://([A-Za-z0-9-]+)\.teamtailor\.com(?:/|$)")),
+    # Personio: also subdomain-based — {company}.jobs.personio.de[/job/{id}].
+    # NOTE the middle ".jobs." segment — the slug is everything before it, so
+    # this pattern (unlike breezy/teamtailor's plain "{slug}.domain.tld") must
+    # explicitly match past ".jobs.personio.de", not just ".personio.de".
+    ("personio", re.compile(r"^https?://([A-Za-z0-9-]+)\.jobs\.personio\.de(?:/|$)")),
+    # Trakstar Hire (formerly Recruiterbox): {client_name}.hire.trakstar.com[/jobs/{id}/].
+    # Same "domain has an extra label before the slug" shape as Personio above.
+    ("trakstar_hire", re.compile(r"^https?://([A-Za-z0-9-]+)\.hire\.trakstar\.com(?:/|$)")),
+    # Polymer: PATH-based like Greenhouse/Lever, not subdomain-based — the
+    # public job-board host is fixed (jobs.polymer.co) and the org slug is a
+    # path segment: jobs.polymer.co/{org_slug}[/{job_id}].
+    ("polymer", re.compile(r"^https?://jobs\.polymer\.co/([A-Za-z0-9._-]+)(?:/|$)")),
+]
+# Workday: {tenant}.{region}.myworkdayjobs.com/[{locale}/]{site}/... — tenant,
+# region (wd1/wd5/wd503…), and site are all present in one string, which is
+# exactly what a job-posting URL self-describes and a manual form entry kept
+# getting wrong this session. Most real Workday URLs insert a locale segment
+# (en-US, en-GB, fr-CA…) before the site slug — e.g.
+# psu.wd1.myworkdayjobs.com/en-US/PSU_Staff/job/... — so that has to be
+# skipped, not captured as the site (caught via testing against real PSU/
+# Northeastern/Fiserv URLs; Citi's URL had no locale segment and masked this).
+_WORKDAY_URL_RE = re.compile(
+    r"^https?://([A-Za-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)"
+)
+
+
+def parse_company_url(url: str) -> dict[str, str] | None:
+    """Extract {ats, slug[, region, site]} from a pasted job or careers-page URL.
+
+    Returns None for an unrecognized domain — callers fall back to the manual
+    form. Doesn't hit the network; validation is a separate step so a bad
+    parse and a bad slug report as distinct errors.
+    """
+    from jobscout.services.ats_parse import parse_ats_url
+
+    return parse_ats_url(url)
+
+
+@app.post("/api/companies", tags=["companies"])
+async def upsert_company(company: Company, request: Request) -> dict[str, Any]:
+    """Add or update a company in the registry / watchlist.
+
+    Keyed by (ats, slug) — adding one that's already there silently updated
+    it with no signal either way. ``already_existed`` lets callers show
+    "already in your watchlist" instead of implying a fresh add.
+
+    Round 10 S1: this used to accept any syntactically-valid slug/region/site
+    with zero live verification — a manually-typed company (region/site left
+    at the form's default, or just wrong) got added, and nothing ever
+    signaled the mistake until a scheduled refresh silently returned 0 jobs
+    forever. Now probed the same way `/api/companies/parse-url` already is,
+    for every ATS this app can actually probe (see `_probe_ats_slug`) — but
+    ONLY on a fresh add or an actual region/site change (S1-review: probing
+    on EVERY update, including a bare `enabled` toggle on a company verified
+    months ago, cost a live network round-trip on a harmless edit and could
+    newly fail it on a transient vendor outage with nothing to fix).
+    """
+    # This is the user-input trust boundary for slug/region/site — they feed
+    # an outbound Workday host/path on every scheduled refresh (see
+    # validate_company_network_safety's docstring). The seed-sync path is
+    # separately trusted (source-controlled YAML).
+    err = validate_company_network_safety(company)
+    if err:
+        raise HTTPException(status_code=422, detail=err)
     rel: RelationalStore = request.app.state.relational_store
-    return rel.upsert_company(company)
+    existing = rel.get_company(company.ats, company.slug)
+    already_existed = existing is not None
+    needs_probe = existing is None or (
+        existing.region != company.region or existing.site != company.site
+    )
+    # Skip live verification for: `direct_apply_only` companies (deliberately
+    # unreachable/unscraped by design — FAANG/Oracle/etc., a probe would
+    # always fail and that's expected); and ATS types with no live-probe
+    # support at all (`workable`/`recruitee`/`none` — the same limitation
+    # `/api/companies/validate` already documents; don't block a legitimate
+    # add for a gap in probe coverage, not in the company itself).
+    if needs_probe and not company.direct_apply_only and company.ats in (
+        "greenhouse", "lever", "ashby", "rippling", "smartrecruiters", "workday", "breezy",
+        "teamtailor", "personio", "trakstar_hire", "polymer",
+    ):
+        # S1-review: this endpoint is `async def` — FastAPI only offloads
+        # `def` handlers to a thread pool automatically. `_probe_ats_slug`
+        # is a blocking `requests` call; without `run_in_threadpool` it runs
+        # ON the single asyncio event loop and freezes every other request
+        # this process is serving for the full probe timeout (up to ~12s
+        # for Workday).
+        probe = await run_in_threadpool(
+            _probe_ats_slug,
+            ats=company.ats, slug=company.slug,
+            region=company.region or "wd1", site=company.site or "External",
+        )
+        if not probe["valid"]:
+            hint = (
+                "Check the slug/region/site, or paste a job-posting URL instead "
+                "(auto-fills verified values)." if not already_existed else
+                "The board didn't respond just now — try again shortly, or double-check "
+                "the new slug/region/site if you just changed one."
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=f"Could not verify a live board — {probe.get('error', 'no jobs found')}. {hint}",
+            )
+    if not company.careers_url:
+        company.careers_url = careers_url_for(company.ats, company.slug, company.region, company.site)
+    saved = rel.upsert_company(company)
+    return {"company": saved, "already_existed": already_existed}
+
+
+@app.post("/api/companies/sync-from-seed", tags=["companies"])
+async def sync_companies_from_seed(request: Request) -> dict[str, Any]:
+    """Re-project sources.yaml + sources.discovered.yaml into the DuckDB
+    registry right now, without a restart. Same projection lifespan() already
+    runs at startup — this is the manual "seed -> backend" trigger for after
+    hand-editing sources.yaml or running probe_workday.py --write-sources.
+    """
+    from jobscout.services.registry import register_configured_companies
+
+    rel: RelationalStore = request.app.state.relational_store
+    count = await run_in_threadpool(register_configured_companies, rel, _load_sources_cfg())
+    return {"synced": count}
+
+
+@app.post("/api/companies/export-to-seed", tags=["companies"])
+async def export_companies_to_seed(request: Request) -> dict[str, Any]:
+    """Write every registry company NOT yet in source control into
+    sources.discovered.yaml ("backend -> seed"). Companies added via discover,
+    the "Add to watchlist" modal, or paste-a-link only ever land in DuckDB —
+    this is what makes them survive a Weaviate/DuckDB wipe or a fresh clone.
+    Idempotent; safe to click any time.
+    """
+    from jobscout.services.registry import export_registry_to_discovered
+
+    rel: RelationalStore = request.app.state.relational_store
+    result = await run_in_threadpool(export_registry_to_discovered, rel, _load_sources_cfg())
+    return result
 
 
 @app.post("/api/companies/refresh", tags=["companies"])
@@ -2528,21 +3139,27 @@ async def refresh_watchlist(
 ) -> dict[str, Any]:
     """Kick off an incremental refresh of the enabled watchlist (background).
 
-    Body: ``{"keywords": [...], "budget": 500}``. Ingests only NEW jobs, capped at
-    ``budget`` embeds (defaults to ``settings.embed_daily_budget``). Runs in the
-    background; new jobs appear in ``/api/jobs`` and ``last_checked`` updates.
+    Body: ``{"keywords": [...], "budget": 500, "companies": ["citi", "Stripe"]}``.
+    ``companies`` is optional — omit it to refresh every enabled company (the
+    default); pass one or more slugs/names to refresh only those (a focused
+    re-check of a single employer or a hand-picked few). Ingests only NEW jobs,
+    capped at ``budget`` embeds (defaults to ``settings.embed_daily_budget``).
+    Runs in the background; new jobs appear in ``/api/jobs`` and
+    ``last_checked`` updates.
     """
     keywords: list[str] = body.get("keywords", [])
     budget = int(body.get("budget", settings.embed_daily_budget))
+    companies_filter: list[str] | None = body.get("companies") or None
     weaviate_store: WeaviateStore = request.app.state.weaviate_store
     relational_store: RelationalStore = request.app.state.relational_store
-    enabled_n = len(
-        [c for c in relational_store.enabled_companies() if c.ats in _REFRESH_ADAPTER]
-    )
+    targeted = [c for c in relational_store.enabled_companies() if c.ats in _REFRESH_ADAPTER]
+    if companies_filter:
+        wanted = {s.lower() for s in companies_filter}
+        targeted = [c for c in targeted if c.slug.lower() in wanted or c.name.lower() in wanted]
     background_tasks.add_task(
-        _refresh_watchlist, weaviate_store, relational_store, budget, keywords
+        _refresh_watchlist, weaviate_store, relational_store, budget, keywords, companies_filter
     )
-    return {"status": "running", "companies": enabled_n, "budget": budget}
+    return {"status": "running", "companies": len(targeted), "budget": budget}
 
 
 @app.get("/api/sources/status", tags=["operations"])
@@ -2625,14 +3242,21 @@ async def list_saved_searches(request: Request) -> list[dict[str, Any]]:
     the last time it was marked seen). Powers the pull→push "new for me" badges."""
     relational: RelationalStore = request.app.state.relational_store
     store: WeaviateStore = request.app.state.weaviate_store
-    out: list[dict[str, Any]] = []
-    for s in relational.list_saved_searches(current_user_id(request)):
+    searches = relational.list_saved_searches(current_user_id(request))
+
+    async def _new_count(s: SavedSearch) -> None:
+        # Round 10: off the event loop (same class as the /api/jobs fix) —
+        # this used to block on N sequential Weaviate calls, one per saved
+        # search, all on the single event loop.
         try:
-            s.new_count = _count_matches(store, s.filters, s.last_checked_at)
+            s.new_count = await run_in_threadpool(_count_matches, store, s.filters, s.last_checked_at)
         except Exception:  # noqa: BLE001 — count is best-effort, never fatal
             s.new_count = 0
-        out.append(s.model_dump())
-    return out
+
+    # Parallelized (not just off-loop): each search's count is independent,
+    # so N searches cost one round-trip's wall-clock time, not N.
+    await asyncio.gather(*(_new_count(s) for s in searches))
+    return [s.model_dump() for s in searches]
 
 
 @app.post("/api/saved-searches", response_model=SavedSearch, tags=["operations"])
@@ -2663,7 +3287,8 @@ async def mark_saved_search_seen(search_id: str, request: Request) -> dict[str, 
 
 @app.delete("/api/saved-searches/{search_id}", tags=["operations"])
 async def delete_saved_search(search_id: str, request: Request) -> dict[str, str]:
-    """Delete a saved search."""
+    """Delete a saved search. Scoped to the caller — a non-owner gets 404
+    (never 403), so the whole IDOR class stays impossible."""
     relational: RelationalStore = request.app.state.relational_store
     _owned_search_or_404(relational, search_id, request)
     relational.delete_saved_search(search_id)

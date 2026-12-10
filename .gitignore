@@ -8,6 +8,11 @@
 # local backup of the template — may contain real values, never commit
 .env.example.original
 .env.*.original
+# any other .env backup/timestamped copy (e.g. .env.bak-<epoch>) — a real one
+# (found untracked in this repo, 6 KEY/SECRET/TOKEN lines) was NOT covered by
+# any pattern above; this is the general case so a future backup can't repeat it.
+.env.bak*
+.env.*.bak*
 
 # ─── Databases / local data ───────────────────────────────────────────────────
 *.duckdb
@@ -45,3 +50,12 @@ frontend/node_modules/
 .DS_Store
 Icon?
 *.log
+# agent-os skill scaffold — this repo uses its own wayfinder-Round convention
+# (docs/ROUNDN-PLAN.md) instead; never vendor or commit agent-os's workspace
+# files (DECISIONS.md/map.md/agent-os/ copy) into this repo.
+/agent-os/
+/.scratch/
+/DECISIONS.md
+
+# PR body is kept outside the repo (maintainer-local), not tracked.
+PR_DESCRIPTION.md

@@ -15,12 +15,15 @@ from jobscout.adapters import (
     AdzunaAdapter,
     ArbeitnowAdapter,
     AshbyAdapter,
+    BreezyAdapter,
     GreenhouseAdapter,
     HimalayasAdapter,
     JobicyAdapter,
     JobrightAIAdapter,
     JobSpyAdapter,
     LeverAdapter,
+    PersonioAdapter,
+    PolymerAdapter,
     RecruiteeAdapter,
     RemoteOKAdapter,
     RemotiveAdapter,
@@ -28,7 +31,9 @@ from jobscout.adapters import (
     RssAdapter,
     SimplifyAdapter,
     SmartRecruitersAdapter,
+    TeamtailorAdapter,
     TheMuseAdapter,
+    TrakstarHireAdapter,
     USAJobsAdapter,
     WorkableAdapter,
     WorkdayAdapter,
@@ -45,8 +50,9 @@ _RUNTIME_SOURCE_OVERRIDES: dict[str, bool] = {}
 # first so the freshest, most authoritative jobs land before aggregators.
 _SOURCE_ORDER = [
     "greenhouse", "lever", "ashby", "workable", "workday", "rippling",
-    "recruitee", "smartrecruiters", "usajobs", "simplify", "adzuna", "remotive", "arbeitnow",
-    "jobicy", "remoteok", "workingnomads", "themuse", "himalayas", "rss",
+    "recruitee", "smartrecruiters", "breezy", "teamtailor", "personio",
+    "trakstar_hire", "polymer", "usajobs", "simplify", "adzuna", "remotive",
+    "arbeitnow", "jobicy", "remoteok", "workingnomads", "themuse", "himalayas", "rss",
     "jobrightai", "jobspy",
 ]
 
@@ -91,17 +97,31 @@ def _merge_company_targets(cfg: dict[str, Any]) -> dict[str, Any]:
 
 def _merge_discovered(cfg: dict[str, Any]) -> dict[str, Any]:
     """Merge sources.discovered.yaml company/account lists into cfg (dedup by token)."""
+    from jobscout.services.ats_parse import source_identity_key
+
     try:
         with open("sources.discovered.yaml") as f:
             discovered = yaml.safe_load(f) or {}
     except FileNotFoundError:
         return cfg
 
-    def _dedup_key(entry: Any) -> Any:
-        """Identity for dedup: token/account string, or (tenant, site) for Workday."""
+    def _dedup_key(ats_name: str, entry: Any) -> tuple[str, ...] | str | None:
+        """Identity for dedup — Workday uses (tenant, region, site) via shared key."""
         if isinstance(entry, dict):
-            return entry.get("token") or (entry.get("tenant"), entry.get("site"))
-        return entry
+            if ats_name == "workday" and entry.get("tenant"):
+                return source_identity_key(
+                    "workday",
+                    str(entry.get("tenant") or ""),
+                    region=str(entry.get("region") or "wd1"),
+                    site=str(entry.get("site") or "External"),
+                )
+            tok = entry.get("token")
+            if tok:
+                return source_identity_key(ats_name, str(tok))
+            return None
+        if entry:
+            return source_identity_key(ats_name, str(entry))
+        return None
 
     sources = cfg.setdefault("sources", {})
     for name, block in (discovered.get("sources") or {}).items():
@@ -114,9 +134,10 @@ def _merge_discovered(cfg: dict[str, Any]) -> dict[str, Any]:
             if not extra:
                 continue
             existing_list = target.setdefault(field, [])
-            seen = {_dedup_key(c) for c in existing_list}
+            seen = {_dedup_key(name, c) for c in existing_list}
+            seen.discard(None)
             for entry in extra:
-                key = _dedup_key(entry)
+                key = _dedup_key(name, entry)
                 if key and key not in seen:
                     existing_list.append(entry)
                     seen.add(key)
@@ -172,6 +193,16 @@ def _build_adapters(sources_cfg: dict[str, Any]) -> list[Any]:
             )
         elif name == "recruitee":
             adapters.append(RecruiteeAdapter(companies=cfg.get("companies", [])))
+        elif name == "breezy":
+            adapters.append(BreezyAdapter(companies=cfg.get("companies", [])))
+        elif name == "teamtailor":
+            adapters.append(TeamtailorAdapter(companies=cfg.get("companies", [])))
+        elif name == "personio":
+            adapters.append(PersonioAdapter(companies=cfg.get("companies", [])))
+        elif name == "trakstar_hire":
+            adapters.append(TrakstarHireAdapter(companies=cfg.get("companies", [])))
+        elif name == "polymer":
+            adapters.append(PolymerAdapter(companies=cfg.get("companies", [])))
         elif name == "smartrecruiters":
             adapters.append(
                 SmartRecruitersAdapter(

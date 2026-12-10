@@ -44,7 +44,7 @@ JobScout aggregates jobs from many sources, screens each against a candidate's p
   `api/admin.py` is the operator console. All dormant/behind flags today.
 
 **Read next:** `docs/architecture.md`, `docs/multi-tenancy.md`, `docs/pre-deployment-checklist.md`,
-`docs/api.md`, `docs/data-and-storage.md`, `docs/user-guide.md`.
+`docs/api.md` (pointer to Swagger `/docs` + `docs/api-notes.md`), `docs/data-and-storage.md`, `docs/user-guide.md`.
 
 ## 2. What was built (recent session)
 - **Swap seams:** DB (`RelationalStore` Protocol + `DuckDBRelationalStore` + `make_relational_store`),
